@@ -765,6 +765,19 @@ test('wrong document type detectors warn when Hotel uploaded to E-Ticket or Flig
     assert.equal(detectWrongDocTypeForHotel(hotelSample), '');
 });
 
+test('Visa reporting date prioritizes submission_date over application_date in dashboard, settlement, and visa page', async () => {
+    const { readFileSync } = await import('node:fs');
+    const dashboardSrc = readFileSync(new URL('../dashboard.js', import.meta.url), 'utf8');
+    const settlementSrc = readFileSync(new URL('../settlement.js', import.meta.url), 'utf8');
+    const visaSrc = readFileSync(new URL('../visa.js', import.meta.url), 'utf8');
+
+    // Verify submission_date takes priority over application_date in all 3 modules
+    assert.match(dashboardSrc, /export function getVisaDate\(v\)[\s\S]{0,160}v\.submission_date[\s\S]{0,80}v\.application_date/);
+    assert.match(settlementSrc, /const selfVisas =[\s\S]{0,260}v\.submission_date[\s\S]{0,80}v\.application_date/);
+    assert.match(visaSrc, /export function getVisaPeriodDate\(v\)[\s\S]{0,160}\[v\.submission_date,\s*v\.application_date/);
+    assert.match(visaSrc, /export function filterVisasByPeriod\(/);
+});
+
 
 
 

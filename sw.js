@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ocean-travel-07ef236e';
+const CACHE_NAME = 'ocean-travel-0d34393d';
 const CORE_ASSETS = [
     './',
     './index.html',
@@ -10,7 +10,7 @@ const CORE_ASSETS = [
     './vendor/chart.min.js',
     './document-libraries.js?v=7c5a726d',
     './main.js?v=15de5386',
-    './dashboard.js?v=199abd55',
+    './dashboard.js?v=d5ab0687',
     './auth.js?v=625c50ce',
     './firebase-config.js?v=aab230c1',
     './utils.js?v=1a24accc',
@@ -19,7 +19,7 @@ const CORE_ASSETS = [
     './ui.js?v=fc0171c0',
     './tickets.js?v=5262d317',
     './booking.js?v=86547b27',
-    './settlement.js?v=48020146',
+    './settlement.js?v=4fbf24a9',
     './clients.js?v=a4978925',
     './reports.js?v=a96e72e7',
     './search.js?v=41b4fbb8',
@@ -38,7 +38,7 @@ const CORE_ASSETS = [
     './china-airlines-converter.js?v=80f8de58',
     './china-airlines-parser.mjs?v=569d8f51',
     './nrc-data.js?v=ad9f8d7e',
-    './visa.js?v=e1e885fb'
+    './visa.js?v=999294f1'
 ];
 
 self.addEventListener('install', (event) => {

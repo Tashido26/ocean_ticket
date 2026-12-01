@@ -312,8 +312,8 @@ export function getSettlementSummary(customRange = null) {
     const selfVisas = (state.allVisas || []).filter(v => {
         if (v.status === 'withdrawn') return false;
         if (v.source && v.source !== 'self') return false;
-        const d = getValidDateObject(v.application_date) ||
-                  getValidDateObject(v.submission_date) ||
+        const d = getValidDateObject(v.submission_date) ||
+                  getValidDateObject(v.application_date) ||
                   getValidDateObject(v.payment_date) ||
                   getValidDateObject(v.created_at);
         return d && inRange(d, start, end);
@@ -372,7 +372,7 @@ export function getSettlementSummary(customRange = null) {
         const cost = visaFeeMmk + otherCostsMmk;
         const profit = serviceFeeMmk - otherCostsMmk - serviceRefundMmk;
         selfProfit += profit;
-        const dStr = v.application_date || v.submission_date || v.payment_date || '';
+        const dStr = v.submission_date || v.application_date || v.payment_date || '';
         const dObj = getValidDateObject(dStr) || new Date(0);
         selfItems.push({
             id: v.id,

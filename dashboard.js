@@ -269,8 +269,8 @@ function activeHotelRowsInRange(range) {
 
 export function getVisaDate(v) {
     if (!v) return null;
-    return getValidDateObject(v.application_date) ||
-           getValidDateObject(v.submission_date) ||
+    return getValidDateObject(v.submission_date) ||
+           getValidDateObject(v.application_date) ||
            getValidDateObject(v.payment_date) ||
            getValidDateObject(v.created_at);
 }

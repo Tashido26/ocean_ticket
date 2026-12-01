@@ -248,6 +248,7 @@ export function initVisaSystem() {
     const searchInput = document.getElementById('visaSearchText');
     const statusFilter = document.getElementById('visaStatusFilter');
     const countryFilter = document.getElementById('visaCountryFilter');
+    const periodFilter = document.getElementById('visaPeriodFilter');
 
     if (newBtn && !newBtn.dataset.wired) {
         newBtn.dataset.wired = '1';
@@ -275,6 +276,7 @@ export function initVisaSystem() {
             if (searchInput) searchInput.value = '';
             if (statusFilter) statusFilter.value = 'all';
             if (countryFilter) countryFilter.value = 'all';
+            if (periodFilter) periodFilter.value = 'this_month';
             state.visaPage = 1;
             renderVisaApplications();
         });
@@ -290,6 +292,10 @@ export function initVisaSystem() {
     if (countryFilter && !countryFilter.dataset.wired) {
         countryFilter.dataset.wired = '1';
         countryFilter.addEventListener('change', () => { state.visaPage = 1; renderVisaApplications(); });
+    }
+    if (periodFilter && !periodFilter.dataset.wired) {
+        periodFilter.dataset.wired = '1';
+        periodFilter.addEventListener('change', () => { state.visaPage = 1; renderVisaApplications(); });
     }
 
     wirePassportOcrDropzone();
@@ -2371,25 +2377,68 @@ export function openQuickMarkCollectedModal(id) {
     });
 }
 
+export function getVisaPeriodDate(v) {
+    if (!v) return null;
+    const candidates = [v.submission_date, v.application_date, v.payment_date, v.created_at];
+    for (const raw of candidates) {
+        if (!raw) continue;
+        const d = parseDate(raw);
+        if (d && !isNaN(d.getTime()) && d.getTime() > 0) return d;
+        const fallback = new Date(raw);
+        if (!isNaN(fallback.getTime()) && fallback.getTime() > 0) return fallback;
+    }
+    return null;
+}
+
+export function filterVisasByPeriod(visas, periodKey = 'this_month', now = new Date()) {
+    const list = Array.isArray(visas) ? visas : [];
+    if (!periodKey || periodKey === 'all') return list;
+
+    let targetYear = now.getFullYear();
+    let targetMonth = now.getMonth();
+    if (periodKey === 'last_month') {
+        targetMonth -= 1;
+        if (targetMonth < 0) {
+            targetMonth = 11;
+            targetYear -= 1;
+        }
+    }
+
+    return list.filter(v => {
+        const d = getVisaPeriodDate(v);
+        if (!d) return false;
+        return d.getFullYear() === targetYear && d.getMonth() === targetMonth;
+    });
+}
+
 export function renderVisaKpis() {
     const grid = document.getElementById('visaKpiGrid');
     if (!grid) return;
 
     const all = state.allVisas || [];
-    const active = all.filter(v => v.status !== 'withdrawn');
-    const inProgress = all.filter(v => ['collecting', 'submitted', 'processing'].includes(v.status)).length;
-    const approvedCount = all.filter(v => ['approved', 'collected'].includes(v.status)).length;
+    const periodKey = document.getElementById('visaPeriodFilter')?.value || 'this_month';
+    const periodVisas = filterVisasByPeriod(all, periodKey);
+
+    const active = periodVisas.filter(v => v.status !== 'withdrawn');
+    const inProgress = periodVisas.filter(v => ['collecting', 'submitted', 'processing'].includes(v.status)).length;
+    const approvedCount = periodVisas.filter(v => ['approved', 'collected'].includes(v.status)).length;
     const totalProfit = active.reduce((sum, v) => sum + computeVisaProfit(v), 0);
+    const allTimeProfit = all.filter(v => v.status !== 'withdrawn').reduce((sum, v) => sum + computeVisaProfit(v), 0);
     const attentionItems = getVisaAttentionItems(all);
     const attentionCount = attentionItems.length;
+
+    const periodLabel = periodKey === 'this_month' ? 'This Month' : (periodKey === 'last_month' ? 'Last Month' : 'All Time');
+    const profitSub = periodKey === 'all'
+        ? 'Service fee − costs − refunds'
+        : `${periodLabel} · All-time: ${allTimeProfit.toLocaleString()} MMK`;
 
     updateVisaBadges();
 
     grid.innerHTML = `
         <div class="booking-kpi-card">
-            <div class="kpi-label">Active Applications</div>
+            <div class="kpi-label">Active Applications (${periodLabel})</div>
             <div class="kpi-value">${active.length}</div>
-            <div class="kpi-sub">${all.length} total recorded</div>
+            <div class="kpi-sub">${periodVisas.length} in period · ${all.length} total</div>
         </div>
         <div class="booking-kpi-card ${attentionCount > 0 ? 'due-soon' : ''}">
             <div class="kpi-label">In Progress</div>
@@ -2399,12 +2448,12 @@ export function renderVisaKpis() {
         <div class="booking-kpi-card">
             <div class="kpi-label">Approved / Collected</div>
             <div class="kpi-value" style="color: var(--teal);">${approvedCount}</div>
-            <div class="kpi-sub">Ready or handed back</div>
+            <div class="kpi-sub">Ready or handed back (${periodLabel})</div>
         </div>
         <div class="booking-kpi-card">
-            <div class="kpi-label">Total Service Profit</div>
+            <div class="kpi-label">Service Profit (${periodLabel})</div>
             <div class="kpi-value" style="color: var(--teal);">${totalProfit.toLocaleString()} <small>MMK</small></div>
-            <div class="kpi-sub">Service fee − costs − refunds</div>
+            <div class="kpi-sub">${profitSub}</div>
         </div>
     `;
 }
@@ -2418,9 +2467,15 @@ export function renderVisaApplications() {
     const searchText = (document.getElementById('visaSearchText')?.value || '').toLowerCase().trim();
     const statusFilter = document.getElementById('visaStatusFilter')?.value || 'all';
     const countryFilter = document.getElementById('visaCountryFilter')?.value || 'all';
+    const periodFilter = document.getElementById('visaPeriodFilter')?.value || 'this_month';
     const attentionMap = new Map(getVisaAttentionItems(state.allVisas || []).map(item => [item.visa.id, item]));
 
-    const filtered = (state.allVisas || []).filter(v => {
+    // For "Needs Attention", search across all periods so overdue items from last month are never hidden
+    const baseVisas = (statusFilter === 'attention' || searchText)
+        ? (state.allVisas || [])
+        : filterVisasByPeriod(state.allVisas || [], periodFilter);
+
+    const filtered = baseVisas.filter(v => {
         if (statusFilter === 'attention') {
             if (!attentionMap.has(v.id)) return false;
         } else if (statusFilter !== 'all' && v.status !== statusFilter) {
@@ -2449,8 +2504,8 @@ export function renderVisaApplications() {
     });
 
     filtered.sort((a, b) => {
-        const dA = parseDate(a.application_date) || new Date(a.created_at || 0);
-        const dB = parseDate(b.application_date) || new Date(b.created_at || 0);
+        const dA = getVisaPeriodDate(a) || new Date(0);
+        const dB = getVisaPeriodDate(b) || new Date(0);
         return dB - dA;
     });
 
