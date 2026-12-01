@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ocean-travel-0d34393d';
+const CACHE_NAME = 'ocean-travel-69e03403';
 const CORE_ASSETS = [
     './',
     './index.html',
@@ -17,7 +17,7 @@ const CORE_ASSETS = [
     './state.js?v=7bc2f9f5',
     './db.js?v=584fb002',
     './ui.js?v=fc0171c0',
-    './tickets.js?v=5262d317',
+    './tickets.js?v=c2b38ab0',
     './booking.js?v=86547b27',
     './settlement.js?v=4fbf24a9',
     './clients.js?v=a4978925',

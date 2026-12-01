@@ -437,6 +437,8 @@ export function displayTickets(tickets, page = 1) {
     container.appendChild(table);
     const tbody = document.getElementById('resultsBody');
 
+    const totalPages = Math.max(1, Math.ceil(tickets.length / (state.rowsPerPage || 20)));
+    page = Math.min(Math.max(1, page), totalPages);
     state.currentPage = page;
     const paginated = tickets.slice((page - 1) * state.rowsPerPage, page * state.rowsPerPage);
 
@@ -2286,7 +2288,8 @@ async function saveTicket(sharedData, passengerData, returnSharedData = null) {
  */
 export function performSearch(page) {
     if (typeof page !== 'number' || isNaN(page)) {
-        page = state.currentPage || 1;
+        // Reset to page 1 when triggered by a search input/filter change/button click
+        page = (page && typeof page === 'object') ? 1 : (state.currentPage || 1);
     }
     updateRecordsFilterBadge();
     const nameRaw = (document.getElementById('searchName')?.value || '').toUpperCase().trim();
