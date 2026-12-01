@@ -214,13 +214,13 @@ export function showView(viewName) {
     // Services View Setup
     if (viewName === 'services') {
         const dateInput = document.getElementById('invoice_date');
-        // Auto-set today's date if empty
+        // Auto-set today's date if empty (DD/MM/YYYY to match datepicker & parseSheetDate)
         if (dateInput && !dateInput.value) {
             const today = new Date();
             const mm = String(today.getMonth() + 1).padStart(2, '0');
             const dd = String(today.getDate()).padStart(2, '0');
             const yyyy = today.getFullYear();
-            dateInput.value = `${mm}/${dd}/${yyyy}`;
+            dateInput.value = `${dd}/${mm}/${yyyy}`;
         }
     }
 }
@@ -1443,7 +1443,7 @@ function formatDateInput(date) {
     const mm = String(date.getMonth() + 1).padStart(2, '0');
     const dd = String(date.getDate()).padStart(2, '0');
     const yyyy = date.getFullYear();
-    return `${mm}/${dd}/${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
 }
 
 function setSellFormDefaultDates() {

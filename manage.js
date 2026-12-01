@@ -332,22 +332,22 @@ function openFeeManageModal(docId) {
     const feeAmount = (ticket.net_amount || 0) + (ticket.extra_fare || 0) + (ticket.sub_agent_fare || 0) + (ticket.date_change || 0);
     const { method: pmBase, bank: pmBank } = parsePaymentMethod(ticket.payment_method);
     
-    // Parse Paid Date
+    // Parse Paid Date (DD/MM/YYYY to match datepicker & parseSheetDate)
     let paidDateForInput = '';
     if (ticket.paid_date) {
         const pd = parseSheetDate(ticket.paid_date);
         if (!isNaN(pd.getTime()) && pd.getTime() !== 0) {
-            paidDateForInput = `${String(pd.getMonth() + 1).padStart(2, '0')}/${String(pd.getDate()).padStart(2, '0')}/${pd.getFullYear()}`;
+            paidDateForInput = `${String(pd.getDate()).padStart(2, '0')}/${String(pd.getMonth() + 1).padStart(2, '0')}/${pd.getFullYear()}`;
         } else {
             paidDateForInput = ticket.paid_date;
         }
     }
     
-    // Parse Issued Date
+    // Parse Issued Date (DD/MM/YYYY to match datepicker & parseSheetDate)
     let issuedDateForInput = ticket.issued_date || '';
     const id = parseSheetDate(ticket.issued_date);
     if (!isNaN(id.getTime()) && id.getTime() !== 0) {
-        issuedDateForInput = `${String(id.getMonth() + 1).padStart(2, '0')}/${String(id.getDate()).padStart(2, '0')}/${id.getFullYear()}`;
+        issuedDateForInput = `${String(id.getDate()).padStart(2, '0')}/${String(id.getMonth() + 1).padStart(2, '0')}/${id.getFullYear()}`;
     }
 
     const content = `
@@ -419,7 +419,7 @@ function openFeeManageModal(docId) {
         
         if (enabled && !paidDateIn.value) {
             const today = new Date();
-            paidDateIn.value = `${String(today.getMonth() + 1).padStart(2, '0')}/${String(today.getDate()).padStart(2, '0')}/${today.getFullYear()}`;
+            paidDateIn.value = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
         }
     };
     paidChk.addEventListener('change', syncPaymentFields);

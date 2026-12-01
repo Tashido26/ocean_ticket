@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ocean-travel-69e03403';
+const CACHE_NAME = 'ocean-travel-92f780d1';
 const CORE_ASSETS = [
     './',
     './index.html',
@@ -16,14 +16,14 @@ const CORE_ASSETS = [
     './utils.js?v=1a24accc',
     './state.js?v=7bc2f9f5',
     './db.js?v=584fb002',
-    './ui.js?v=fc0171c0',
+    './ui.js?v=81a79fde',
     './tickets.js?v=c2b38ab0',
     './booking.js?v=86547b27',
     './settlement.js?v=4fbf24a9',
     './clients.js?v=a4978925',
     './reports.js?v=a96e72e7',
     './search.js?v=41b4fbb8',
-    './manage.js?v=7b2b1ad9',
+    './manage.js?v=209115e9',
     './history.js?v=e6df389c',
     './hotel.js?v=5036b396',
     './agoda-hotel-converter.js?v=9e835183',
