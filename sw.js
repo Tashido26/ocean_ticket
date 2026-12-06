@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ocean-travel-92f780d1';
+const CACHE_NAME = 'ocean-travel-d50c070a';
 const CORE_ASSETS = [
     './',
     './index.html',
@@ -9,7 +9,7 @@ const CORE_ASSETS = [
     './vendor/datepicker-full.min.js',
     './vendor/chart.min.js',
     './document-libraries.js?v=7c5a726d',
-    './main.js?v=15de5386',
+    './main.js?v=6c48899a',
     './dashboard.js?v=d5ab0687',
     './auth.js?v=625c50ce',
     './firebase-config.js?v=aab230c1',
@@ -27,7 +27,7 @@ const CORE_ASSETS = [
     './history.js?v=e6df389c',
     './hotel.js?v=5036b396',
     './agoda-hotel-converter.js?v=9e835183',
-    './airasia-converter.js?v=6ac8a021',
+    './airasia-converter.js?v=f1e5e797',
     './invoice.js?v=cff528c0',
     './invoice-selection.mjs?v=103d4c95',
     './documents.js?v=cfee9d8d',

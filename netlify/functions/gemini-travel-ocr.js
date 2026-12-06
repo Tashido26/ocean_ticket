@@ -139,14 +139,16 @@ JSON schema:
   "airline": "One of: AirAsia, VietJet Air, Thai Airways, Singapore Airlines, EVA Air, Scoot, China Airlines, China Eastern, Vietnam Airlines, Cathay Pacific, Hong Kong Airlines, HK Express (choose the exact operating/marketing airline shown; default AirAsia only if genuinely AirAsia)",
   "bookingNo": "OTA Booking No. if present (e.g. 1688903717866172), else PNR",
   "pnr": "Primary 6-char Airline Booking Reference / PNR (e.g. 59IFWU)",
-  "pnrs": ["59IFWU"],
+  "pnrs": ["ALL distinct Airline Booking References / PNRs across ALL passengers and ALL sectors, e.g. [\"ID5N8Z\", \"VD7LWP\", \"EYDGRF\"]"],
   "eTicketNo": "Primary E-ticket number if present (e.g. 297-3944369635). If multiple passengers have different e-ticket numbers, put the first one here AND put each passenger's own e-ticket number in passengers[].eticket. Only return empty string if genuinely no e-ticket number exists on the document.",
   "flightClass": "Economy | Premium Economy | Business | First Class (or with fare code like Economy (Y))",
   "issuedDate": "e.g. 27 Nov 2026 (or empty string if not shown)",
   "passengers": [
     {
-      "name": "UPPERCASE FULL NAME without (First name)/(Last name)/(Adults) labels, e.g. SAN WAI CHIN",
+      "name": "UPPERCASE FULL NAME without (First name)/(Last name)/(Adults) labels, e.g. KHAING ZIN PHYO",
       "type": "Adult | Child | Infant",
+      "pnr": "This passenger's distinct Airline Booking Reference(s) joined with ' / ' in flight order, e.g. 'ID5N8Z / EYDGRF' or 'VD7LWP / EYDGRF'",
+      "sectorPnrs": ["This passenger's PNR for flight[0]", "This passenger's PNR for flight[1]"],
       "eticket": "Passenger's exact E-ticket number e.g. 297-3944369635 or empty string",
       "passport": "Passport number if shown, else empty string",
       "expiry": "Passport expiry YYYY-MM-DD if shown, else empty string",
@@ -156,8 +158,8 @@ JSON schema:
   "flights": [
     {
       "flightNo": "Exact airline code + number, e.g. CI851, AK851, FD252, SQ762, TG304, VJ804",
-      "airlineName": "Full airline name, e.g. China Airlines, AirAsia Berhad, Thai Airways International",
-      "pnr": "Sector PNR if shown, else primary PNR",
+      "airlineName": "Full airline name, e.g. China Airlines, Thai AirAsia, AirAsia Berhad, Thai Airways International",
+      "pnr": "ALL distinct Airline Booking Reference(s) for this flight sector joined with ' / ' (e.g. 'ID5N8Z / VD7LWP' if passengers have different PNRs on this leg, else single PNR like 'EYDGRF')",
       "depTime": "HH:MM (24-hour, e.g. 07:20)",
       "depDateFormatted": "DayName, D MonthName YYYY (e.g. Saturday, 5 December 2026)",
       "depAirport": "Full airport name with IATA code in parentheses, e.g. Taiwan Taoyuan International Airport (TPE)",
@@ -172,19 +174,21 @@ JSON schema:
       "flightClass": "Cabin class for this sector"
     }
   ],
-  "checkedBaggage": "Exact checked baggage allowance preserving pieces & weight, e.g. '2 pieces per person, 32 kg each\\nDimensions (L+W+H) max 158 cm per piece' OR 'No free baggage allowance' if 0 kg / not included",
-  "carryOnBaggage": "Exact carry-on allowance preserving pieces & weight, e.g. '2 pieces per person, 7 kg each\\nMax 56 x 36 x 23 cm per piece'",
+  "checkedBaggage": "Check BOTH free checked baggage AND 'Additional Baggage Allowance (Purchased)' on ALL pages! If outbound and return sectors have DIFFERENT checked baggage (e.g. outbound 20 kg purchased, return 1*30 kg purchased), list EACH sector on its own line like 'RGN - DMK: 20 kg per person (Purchased)\\nDMK - RGN: 1 piece per person, 30 kg (Purchased)'. If same across all sectors, return e.g. '2 pieces per person, 32 kg each\\nDimensions (L+W+H) max 158 cm per piece'. Only return 'No free baggage allowance' if NO free AND NO purchased checked baggage exists on any sector.",
+  "carryOnBaggage": "EXACTLY 2 lines WITHOUT repeating dimensions: Line 1 = piece count + weight (include total weight note such as '* The total weight of the personal item and carry-on baggage cannot exceed 7 kg' -> e.g. '1 piece per person (combined 7 kg with personal item)' or '2 pieces per person, 7 kg each'); Line 2 = 'Max 56 x 36 x 23 cm per piece'. NEVER put dimensions on Line 1.",
   "carryOnWeight": "e.g. 7kg",
-  "personalItem": "Exact personal item allowance if shown, e.g. '1 piece per person\\nMax 40 x 30 x 15 cm, fits under the seat in front of you'"
+  "personalItem": "Exact personal item allowance in 2 lines: '1 piece per person\\nMax 40 x 30 x 10 cm per piece, fits under the seat in front of you'"
 }
 
 Rules:
 - FIRST classify documentType: "flight_ticket" (airline e-ticket, flight itinerary, boarding pass), "hotel_voucher" (hotel booking confirmation / accommodation voucher), or "other" (passport, invoice, unrelated file). If documentType is NOT "flight_ticket", set documentType accurately and return empty arrays for passengers and flights.
-- Read ALL pages of the PDF carefully so NO passenger or flight leg is missed.
+- Read ALL pages of the PDF carefully so NO passenger, PNR, flight leg, or purchased Additional Baggage Allowance is missed.
+- When multiple passengers on the SAME flight sector have DIFFERENT Airline Booking References (split PNR, e.g. Passenger 1 = ID5N8Z and Passenger 2 = VD7LWP), you MUST include BOTH in flights[].pnr ('ID5N8Z / VD7LWP'), BOTH in top-level pnrs[], AND each passenger's exact PNRs in passengers[].pnr and passengers[].sectorPnrs.
+- NEVER drop purchased 'Additional Baggage Allowance' (whether status is Successful or Processing). If outbound and return sectors have different checked baggage weights, ALWAYS list each sector separately on its own line.
+- NEVER duplicate carry-on dimensions on both Line 1 and Line 2. Always include the 7 kg carry-on/combined weight on Line 1 if mentioned anywhere in the Baggage Allowance section.
 - NEVER return 'To be advised at check-in' if any E-ticket number (like 297-3944369635 or 13-digit number) is printed anywhere on the document.
 - Strip '(First name)', '(Last name)', '(Adults)', '(Adult)' from passenger names.
 - Always include the IATA 3-letter code in parentheses on depAirport and arrAirport (e.g. Taiwan Taoyuan International Airport (TPE)).
-- If checked baggage is 0 kg or says No free baggage allowance / Not included, set checkedBaggage to 'No free baggage allowance'.
 - Preserve exact piece counts AND kg weights (e.g. '2 pieces per person, 32 kg each').`;
 
 const HOTEL_PROMPT = `You are a travel agency hotel voucher / booking confirmation parser. Extract ALL hotel reservation details from the attached PDF or image (Agoda, Trip.com, Booking.com, Expedia, or hotel confirmation screenshot).

@@ -4072,6 +4072,9 @@ export async function generateAirAsiaPdfDoc(data) {
         ? data.passengers
         : [{ name: data.passengerName || '', type: data.passengerType || 'Adult' }];
 
+    const paxUniquePnrs = new Set(paxList.map(p => String(p.pnr || '').trim().toUpperCase()).filter(Boolean));
+    const hasSplitPaxPnr = paxList.length > 1 && paxUniquePnrs.size > 1;
+
     const paxRowHeight = 22.5;
     let paxRowY = paxHeaderY + paxHeaderHeight;
 
@@ -4085,7 +4088,8 @@ export async function generateAirAsiaPdfDoc(data) {
         doc.setFont("helvetica", "bold");
         doc.setFontSize(9.5);
         doc.setTextColor(...darkColor);
-        doc.text(pax.name || "", marginX + 6, paxRowY + 15);
+        const paxLabel = (hasSplitPaxPnr && pax.pnr) ? `${pax.name || ""}   (PNR: ${pax.pnr})` : (pax.name || "");
+        doc.text(paxLabel, marginX + 6, paxRowY + 15);
         doc.setFont("helvetica", "normal");
         doc.text(pax.type || "Adult", paxColSplit + 6, paxRowY + 15);
 
@@ -5453,12 +5457,19 @@ export function renderAirAsiaTicketHtml(data) {
                     </tr>
                 </thead>
                 <tbody>
-                    ${paxList.map(p => `
+                    ${(() => {
+                        const paxUniquePnrs = new Set(paxList.map(p => String(p.pnr || '').trim().toUpperCase()).filter(Boolean));
+                        const hasSplitPaxPnr = paxList.length > 1 && paxUniquePnrs.size > 1;
+                        return paxList.map(p => `
                         <tr>
-                            <td style="padding:8px 10px; border:1px solid #CCCCCC; font-weight:700;">${p.name || ''}</td>
+                            <td style="padding:8px 10px; border:1px solid #CCCCCC; font-weight:700;">
+                                ${p.name || ''}
+                                ${(hasSplitPaxPnr && p.pnr) ? `<span style="display:inline-block; margin-left:8px; background:#FFEBEB; color:#E31E24; border:1px solid #FFC1C1; border-radius:3px; padding:1px 6px; font-size:10.5px; font-weight:800;">PNR: ${p.pnr}</span>` : ''}
+                            </td>
                             <td style="padding:8px 10px; border:1px solid #CCCCCC;">${p.type || 'Adult'}</td>
                         </tr>
-                    `).join('')}
+                    `).join('');
+                    })()}
                 </tbody>
             </table>
         </div>
@@ -5513,15 +5524,33 @@ export function renderAirAsiaTicketHtml(data) {
                 <tr>
                     <td style="padding:10px; border:1px solid #E0AAAA; width:28%; vertical-align:top;"><strong>Checked baggage</strong></td>
                     <td style="padding:10px; border:1px solid #E0AAAA; width:72%;">
-                        <div style="font-weight:600;">${checkedLines[0] || '30 kg per person'}</div>
-                        ${checkedLines[1] ? `<div style="color:#555555; margin-top:2px;">${checkedLines[1]}</div>` : (/(?:no\s*free|0\s*kg|nil|none|not\s*included)/i.test(checkedLines[0] || '') ? '' : '<div style="color:#555555; margin-top:2px;">Each piece max 119 x 119 x 81 cm (total 319 cm)</div>')}
+                        ${(() => {
+                            const nonEmpty = checkedLines.map(l => l.trim()).filter(Boolean);
+                            if (nonEmpty.length === 0) {
+                                return `<div style="font-weight:600;">30 kg per person</div><div style="color:#555555; margin-top:2px;">Each piece max 119 x 119 x 81 cm (total 319 cm)</div>`;
+                            }
+                            const isMultiSector = nonEmpty.length > 1 && nonEmpty.every(l => /[:→\-]/.test(l) && /\d+\s*kg|no\s*free/i.test(l));
+                            if (isMultiSector) {
+                                return nonEmpty.map((l, idx) => `<div style="font-weight:600; ${idx > 0 ? 'margin-top:3px;' : ''}">${l}</div>`).join('');
+                            }
+                            const subLines = nonEmpty.slice(1).map(l => `<div style="color:#555555; margin-top:2px;">${l}</div>`).join('');
+                            const defaultDim = (!subLines && !/(?:no\s*free|0\s*kg|nil|none|not\s*included)/i.test(nonEmpty[0]))
+                                ? '<div style="color:#555555; margin-top:2px;">Each piece max 119 x 119 x 81 cm (total 319 cm)</div>'
+                                : '';
+                            return `<div style="font-weight:600;">${nonEmpty[0]}</div>${subLines}${defaultDim}`;
+                        })()}
                     </td>
                 </tr>
                 <tr>
                     <td style="padding:10px; border:1px solid #E0AAAA; vertical-align:top;"><strong>Carry-on baggage</strong></td>
                     <td style="padding:10px; border:1px solid #E0AAAA;">
-                        <div style="font-weight:600;">${carryLines[0] || '1 piece per person'}</div>
-                        <div style="color:#555555; margin-top:2px;">${carryLines[1] || 'Max 56 x 36 x 23 cm per piece'}</div>
+                        ${(() => {
+                            const line0 = (carryLines[0] || '1 piece per person').trim();
+                            const line1 = (carryLines[1] || '').trim();
+                            const hasDimInLine0 = /\d+\s*[x×]\s*\d+\s*[x×]\s*\d+/i.test(line0);
+                            const displaySub = line1 || (hasDimInLine0 ? '' : 'Max 56 x 36 x 23 cm per piece');
+                            return `<div style="font-weight:600;">${line0}</div>${displaySub ? `<div style="color:#555555; margin-top:2px;">${displaySub}</div>` : ''}`;
+                        })()}
                     </td>
                 </tr>
                 <tr>
@@ -5806,15 +5835,33 @@ export async function scanEticketWithGemini(file, { endpoint = '/.netlify/functi
     const rawPassengers = Array.isArray(raw.passengers) ? raw.passengers : [];
     const passengers = rawPassengers
         .filter(p => p && String(p.name || '').trim())
-        .map(p => ({
-            name: String(p.name || '').trim().replace(/\s*\((?:First name|Last name|Adults?|Child|Infant)\)/gi, '').replace(/\s+/g, ' ').toUpperCase(),
-            type: String(p.type || 'Adult').trim() || 'Adult',
-            eticket: String(p.eticket || '').trim(),
-            eTicketNo: String(p.eticket || '').trim(),
-            passport: String(p.passport || '').trim(),
-            expiry: String(p.expiry || '').trim(),
-            seat: String(p.seat || '').trim(),
-        }));
+        .map(p => {
+            const sectorPnrs = Array.isArray(p.sectorPnrs)
+                ? p.sectorPnrs.map(sp => String(sp || '').trim().toUpperCase()).filter(Boolean)
+                : [];
+            const rawPaxPnr = String(p.pnr || '').trim().toUpperCase();
+            const paxUniquePnrs = [];
+            if (rawPaxPnr) {
+                rawPaxPnr.split(/[\/,\s]+/).forEach(tok => {
+                    const c = tok.trim().toUpperCase();
+                    if (c && !paxUniquePnrs.includes(c)) paxUniquePnrs.push(c);
+                });
+            }
+            sectorPnrs.forEach(sp => {
+                if (sp && !paxUniquePnrs.includes(sp)) paxUniquePnrs.push(sp);
+            });
+            return {
+                name: String(p.name || '').trim().replace(/\s*\((?:First name|Last name|Adults?|Child|Infant)\)/gi, '').replace(/\s+/g, ' ').toUpperCase(),
+                type: String(p.type || 'Adult').trim() || 'Adult',
+                pnr: paxUniquePnrs.join(' / '),
+                sectorPnrs,
+                eticket: String(p.eticket || '').trim(),
+                eTicketNo: String(p.eticket || '').trim(),
+                passport: String(p.passport || '').trim(),
+                expiry: String(p.expiry || '').trim(),
+                seat: String(p.seat || '').trim(),
+            };
+        });
 
     if (flights.length === 0 && passengers.length === 0 && !raw.pnr && !raw.bookingNo) {
         throw new Error('Gemini returned empty itinerary data');
@@ -5831,27 +5878,59 @@ export async function scanEticketWithGemini(file, { endpoint = '/.netlify/functi
         passengers[0].eTicketNo = eTicketNo;
     }
 
+    // Collect ALL distinct PNRs across raw.pnrs, flights[], and passengers[]
     const pnrs = [];
-    if (Array.isArray(raw.pnrs)) {
-        raw.pnrs.forEach(p => {
-            const clean = String(p || '').trim().toUpperCase();
+    const addPnrTokens = (val) => {
+        String(val || '').split(/[\/,\s]+/).forEach(tok => {
+            const clean = tok.trim().toUpperCase();
             if (clean && !pnrs.includes(clean)) pnrs.push(clean);
         });
+    };
+    if (Array.isArray(raw.pnrs)) raw.pnrs.forEach(addPnrTokens);
+    flights.forEach(f => addPnrTokens(f.pnr));
+    passengers.forEach(p => {
+        addPnrTokens(p.pnr);
+        (p.sectorPnrs || []).forEach(addPnrTokens);
+    });
+    addPnrTokens(raw.pnr);
+
+    // Ensure each flight's pnr includes all passengers' sectorPnrs for that leg
+    flights.forEach((f, sIdx) => {
+        const legPnrs = [];
+        String(f.pnr || '').split(/[\/,\s]+/).forEach(tok => {
+            const c = tok.trim().toUpperCase();
+            if (c && !legPnrs.includes(c)) legPnrs.push(c);
+        });
+        passengers.forEach(p => {
+            const sp = p.sectorPnrs?.[sIdx];
+            if (sp && !legPnrs.includes(sp)) legPnrs.push(sp);
+        });
+        if (legPnrs.length > 0) f.pnr = legPnrs.join(' / ');
+    });
+
+    const primaryPnr = pnrs.length > 1 ? pnrs.join(' / ') : String(raw.pnr || pnrs[0] || flights[0]?.pnr || '').trim().toUpperCase();
+
+    // Clean carryOnBaggage so dimensions are never duplicated on Line 1 and Line 2
+    let carryOnBaggage = String(raw.carryOnBaggage || '').trim();
+    if (carryOnBaggage) {
+        const cLines = carryOnBaggage.split('\n').map(l => l.trim()).filter(Boolean);
+        if (cLines.length >= 2 && /\d+\s*[x×]\s*\d+\s*[x×]\s*\d+/i.test(cLines[0]) && /\d+\s*[x×]\s*\d+\s*[x×]\s*\d+/i.test(cLines[1])) {
+            cLines[0] = cLines[0].replace(/,?\s*(?:dimensions?\s*(?:of\s*each\s*piece\s*)?(?:cannot\s*exceed|max)?\s*)?\d+\s*[x×]\s*\d+\s*[x×]\s*\d+\s*cm.*/i, '').trim() || '1 piece per person';
+            carryOnBaggage = cLines.join('\n');
+        }
     }
-    const primaryPnr = String(raw.pnr || pnrs[0] || flights[0]?.pnr || '').trim().toUpperCase();
-    if (primaryPnr && !pnrs.includes(primaryPnr)) pnrs.unshift(primaryPnr);
 
     const primaryFlight = flights[0] || {};
     const result = {
         airline,
-        bookingNo: String(raw.bookingNo || primaryPnr || '').trim(),
+        bookingNo: String(raw.bookingNo || pnrs[0] || primaryPnr || '').trim(),
         pnr: primaryPnr,
         pnrs,
         eTicketNo,
         flightClass: String(raw.flightClass || primaryFlight.flightClass || 'Economy').trim(),
         issuedDate: String(raw.issuedDate || '').trim(),
         checkinNotice: '',
-        passengers: passengers.length > 0 ? passengers : [{ name: '', type: 'Adult', eticket: eTicketNo === 'To be advised at check-in' ? '' : eTicketNo }],
+        passengers: passengers.length > 0 ? passengers : [{ name: '', type: 'Adult', pnr: '', sectorPnrs: [], eticket: eTicketNo === 'To be advised at check-in' ? '' : eTicketNo }],
         passengerName: passengers[0]?.name || '',
         passengerType: passengers[0]?.type || 'Adult',
         flights,
@@ -5869,7 +5948,7 @@ export async function scanEticketWithGemini(file, { endpoint = '/.netlify/functi
         duration: primaryFlight.duration || '',
         aircraft: primaryFlight.aircraft || '',
         checkedBaggage: String(raw.checkedBaggage || '').trim(),
-        carryOnBaggage: String(raw.carryOnBaggage || '').trim(),
+        carryOnBaggage,
         carryOnWeight: String(raw.carryOnWeight || '').trim() || undefined,
         personalItem: String(raw.personalItem || '').trim(),
         _scannedBy: 'gemini',
@@ -5886,4 +5965,58 @@ export async function scanEticketWithGemini(file, { endpoint = '/.netlify/functi
     }
 
     return result;
+}
+
+/**
+ * Build a clean single-passenger ticket data object from a multi-passenger itinerary,
+ * assigning that passenger's exact per-sector PNR(s) and E-Ticket number.
+ */
+export function buildPassengerTicketData(data, paxIndex = 0) {
+    if (!data) return data;
+    const allPax = Array.isArray(data.passengers) && data.passengers.length > 0
+        ? data.passengers
+        : [{ name: data.passengerName || '', type: data.passengerType || 'Adult', eticket: data.eTicketNo || '', pnr: data.pnr || '', sectorPnrs: [] }];
+
+    const pax = allPax[paxIndex] || allPax[0];
+    const paxPnrTokens = String(pax.pnr || '').split(/[\/,\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
+    const paxSectorPnrs = Array.isArray(pax.sectorPnrs) && pax.sectorPnrs.length > 0 ? pax.sectorPnrs : [];
+
+    const flights = (Array.isArray(data.flights) ? data.flights : []).map((f, sIdx) => {
+        let sectorPnr = paxSectorPnrs[sIdx] || '';
+        if (!sectorPnr && paxPnrTokens.length > 0) {
+            // If flight has multiple PNRs (split PNR like "ID5N8Z / VD7LWP"), pick the one that belongs to this passenger
+            const flightTokens = String(f.pnr || '').split(/[\/,\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
+            const matched = flightTokens.find(ft => paxPnrTokens.includes(ft));
+            sectorPnr = matched || paxPnrTokens[sIdx] || paxPnrTokens[0] || f.pnr || '';
+        }
+        return {
+            ...f,
+            pnr: sectorPnr || f.pnr || '',
+        };
+    });
+
+    const uniquePnrs = [];
+    flights.forEach(f => {
+        String(f.pnr || '').split(/[\/,\s]+/).forEach(tok => {
+            const c = tok.trim().toUpperCase();
+            if (c && !uniquePnrs.includes(c)) uniquePnrs.push(c);
+        });
+    });
+    if (uniquePnrs.length === 0) {
+        paxPnrTokens.forEach(c => { if (!uniquePnrs.includes(c)) uniquePnrs.push(c); });
+    }
+
+    const effectivePnr = uniquePnrs.length > 0 ? uniquePnrs.join(' / ') : (data.pnr || '');
+    const effectiveEticket = (pax.eticket || pax.eTicketNo || '').trim() || data.eTicketNo || 'To be advised at check-in';
+
+    return {
+        ...data,
+        pnr: effectivePnr,
+        pnrs: uniquePnrs,
+        eTicketNo: effectiveEticket,
+        passengers: [{ ...pax, pnr: effectivePnr }],
+        passengerName: pax.name || data.passengerName || '',
+        passengerType: pax.type || 'Adult',
+        flights,
+    };
 }

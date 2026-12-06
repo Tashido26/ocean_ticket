@@ -778,6 +778,50 @@ test('Visa reporting date prioritizes submission_date over application_date in d
     assert.match(visaSrc, /export function filterVisasByPeriod\(/);
 });
 
+test('buildPassengerTicketData splits multi-passenger split-PNR itinerary cleanly per passenger', async () => {
+    const { buildPassengerTicketData, renderAirAsiaTicketHtml } = await import('../airasia-converter.js');
+
+    const combined = {
+        airline: 'AirAsia',
+        bookingNo: '1658117615047097',
+        pnr: 'ID5N8Z / VD7LWP / EYDGRF',
+        pnrs: ['ID5N8Z', 'VD7LWP', 'EYDGRF'],
+        eTicketNo: 'To be advised at check-in',
+        flightClass: 'Economy',
+        passengers: [
+            { name: 'KHAING ZIN PHYO', type: 'Adult', pnr: 'ID5N8Z / EYDGRF', sectorPnrs: ['ID5N8Z', 'EYDGRF'], eticket: '' },
+            { name: 'SHOW THIRI', type: 'Adult', pnr: 'VD7LWP / EYDGRF', sectorPnrs: ['VD7LWP', 'EYDGRF'], eticket: '' }
+        ],
+        flights: [
+            { flightNo: 'FD252', airlineName: 'Thai AirAsia', pnr: 'ID5N8Z / VD7LWP', depTime: '08:30', depDateFormatted: 'Saturday, 19 December 2026', depAirport: 'Yangon International Airport (RGN)', arrTime: '10:20', arrDateFormatted: 'Saturday, 19 December 2026', arrAirport: 'Don Mueang International Airport (DMK)', route: 'Yangon (RGN) - Bangkok (DMK)' },
+            { flightNo: 'FD251', airlineName: 'Thai AirAsia', pnr: 'EYDGRF', depTime: '07:15', depDateFormatted: 'Friday, 1 January 2027', depAirport: 'Don Mueang International Airport (DMK)', arrTime: '08:00', arrDateFormatted: 'Friday, 1 January 2027', arrAirport: 'Yangon International Airport (RGN)', route: 'Bangkok (DMK) - Yangon (RGN)' }
+        ],
+        checkedBaggage: 'RGN - DMK: 20 kg per person (Purchased)\nDMK - RGN: 1 piece per person, 30 kg (Purchased)',
+        carryOnBaggage: '1 piece per person (combined 7 kg with personal item)\nMax 56 x 36 x 23 cm per piece',
+    };
+
+    const pax1 = buildPassengerTicketData(combined, 0);
+    assert.equal(pax1.passengers.length, 1);
+    assert.equal(pax1.passengerName, 'KHAING ZIN PHYO');
+    assert.equal(pax1.pnr, 'ID5N8Z / EYDGRF');
+    assert.equal(pax1.flights[0].pnr, 'ID5N8Z');
+    assert.equal(pax1.flights[1].pnr, 'EYDGRF');
+
+    const pax2 = buildPassengerTicketData(combined, 1);
+    assert.equal(pax2.passengers.length, 1);
+    assert.equal(pax2.passengerName, 'SHOW THIRI');
+    assert.equal(pax2.pnr, 'VD7LWP / EYDGRF');
+    assert.equal(pax2.flights[0].pnr, 'VD7LWP');
+    assert.equal(pax2.flights[1].pnr, 'EYDGRF');
+
+    // Combined HTML preview shows split PNR badges & both sector checked baggage lines
+    const html = renderAirAsiaTicketHtml(combined);
+    assert.match(html, /PNR: ID5N8Z \/ EYDGRF/);
+    assert.match(html, /PNR: VD7LWP \/ EYDGRF/);
+    assert.match(html, /RGN - DMK: 20 kg per person \(Purchased\)/);
+    assert.match(html, /DMK - RGN: 1 piece per person, 30 kg \(Purchased\)/);
+});
+
 
 
 
