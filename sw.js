@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ocean-travel-d50c070a';
+const CACHE_NAME = 'ocean-travel-56228c41';
 const CORE_ASSETS = [
     './',
     './index.html',
