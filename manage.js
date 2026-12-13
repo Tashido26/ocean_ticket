@@ -25,6 +25,8 @@ import {
     isCanceledTicket,
     isFeeEntryRow,
     isTicketPaid,
+    calculateSeatPurchaseAmounts,
+    buildSubAgentPaymentPayload,
     escapeHtml,
     renderAirlineName,
     getPnrRouteDisplay,
@@ -264,7 +266,8 @@ function displayManageResults(tickets) {
         const pay = paymentStatus(t);
         const fin = getFinancialStatus(t);
         const route = t.departure && t.destination ? `${t.departure.split(' ')[0]} → ${t.destination.split(' ')[0]}` : '—';
-        const rowType = canceled ? 'Cancelled' : isFee ? 'Fee / Balance' : 'Original Ticket';
+        const isSeatRow = String(t.fee_category || '').toLowerCase() === 'seat' || /\(seat(?:\s+fee)?\)\s*$/i.test(String(t.name || ''));
+        const rowType = canceled ? 'Cancelled' : isSeatRow ? 'Seat Purchase' : isFee ? 'Fee / Balance' : 'Original Ticket';
         const actions = canceled
             ? `<button class="manage-action-btn" data-action="details" data-id="${t.id}"><i class="fa-solid fa-eye"></i> View</button>`
             : isFee
@@ -272,6 +275,7 @@ function displayManageResults(tickets) {
                    <button class="manage-action-btn" data-action="payment" data-id="${t.id}"><i class="fa-solid fa-credit-card"></i> Payment</button>`
                 : `<button class="manage-action-btn primary" data-action="financial" data-id="${t.id}"><i class="fa-solid fa-sliders"></i> Financials</button>
                    <button class="manage-action-btn" data-action="payment" data-id="${t.id}"><i class="fa-solid fa-credit-card"></i> Payment</button>
+                   <button class="manage-action-btn" data-action="add-seat" data-id="${t.id}" title="Add Seat Purchase (Base Fare, Net, Extra, 60% Comm)"><i class="fa-solid fa-chair"></i> Seat</button>
                    ${canSplit ? `<button class="manage-action-btn" data-action="split-pnr" data-id="${t.id}"><i class="fa-solid fa-scissors"></i> Split PNR</button>` : ''}
                    <button class="manage-action-btn" data-action="add-fee" data-id="${t.id}"><i class="fa-solid fa-plus"></i> Fee</button>
                    <button class="manage-action-btn danger" data-action="cancel" data-id="${t.id}"><i class="fa-solid fa-ban"></i> Void</button>`;
@@ -313,6 +317,7 @@ function displayManageResults(tickets) {
             if (action === 'fee') openFeeManageModal(docId);
             if (action === 'financial') openFinancialModal(docId);
             if (action === 'payment') openPaymentModal(docId);
+            if (action === 'add-seat') openSeatPurchaseModal(docId);
             if (action === 'add-fee') openAddFeeModal(docId);
             if (action === 'cancel') openCancelSubModal(docId);
             if (action === 'details') openManageDetailsModal(docId);
@@ -853,6 +858,11 @@ function openPaymentModal(docId) {
     const ticket = state.allTickets.find(t => t.id === docId);
     if (!ticket) return;
     const { method: pmBase, bank: pmBank } = parsePaymentMethod(ticket.payment_method);
+    const pnrTickets = state.allTickets.filter(t =>
+        normalizePnr(t.booking_reference) === normalizePnr(ticket.booking_reference) &&
+        !isCanceledTicket(t)
+    );
+    const defaultSubAgentMode = ticket.sub_agent_manually_unsettled ? 'hold' : 'settle';
 
     const content = `
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
@@ -879,11 +889,23 @@ function openPaymentModal(docId) {
                         <option value="KBZ Pay" ${pmBase === 'KBZ Pay' ? 'selected' : ''}>KBZ Pay</option>
                         <option value="Mobile Banking" ${pmBase === 'Mobile Banking' ? 'selected' : ''}>Mobile Banking</option>
                         <option value="Aya Pay" ${pmBase === 'Aya Pay' ? 'selected' : ''}>Aya Pay</option>
+                        <option value="UAB Pay" ${pmBase === 'UAB Pay' ? 'selected' : ''}>UAB Pay</option>
                         <option value="Cash" ${pmBase === 'Cash' ? 'selected' : ''}>Cash</option>
                     </select>
                 </div>
                 <div class="form-group"><label for="payment_paid_date">Paid Date</label><input type="text" id="payment_paid_date" value="${dateForInput(ticket.paid_date)}" placeholder="DD/MM/YYYY"></div>
                 <div class="form-group"><label for="payment_transaction_id">Transaction ID</label><input type="text" id="payment_transaction_id" value="${ticket.payment_transaction_id || ''}"></div>
+                <div class="form-group full-width" id="paymentSubAgentBox" style="display:none; padding:10px 12px; border-radius:10px; background:rgba(245, 158, 11, 0.08); border:1px solid rgba(245, 158, 11, 0.35);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:0.84rem; font-weight:700; color:#b45309;">
+                        <span><i class="fa-solid fa-handshake"></i> Sub-Agent Fees Handling</span>
+                        <span id="paymentSubAgentAmount">0 MMK</span>
+                    </div>
+                    <select id="payment_sub_agent_mode" style="width:100%;">
+                        <option value="settle" ${defaultSubAgentMode === 'settle' ? 'selected' : ''}>Settle sub-agent fees now (Deducted from ticket fare)</option>
+                        <option value="hold" ${defaultSubAgentMode === 'hold' ? 'selected' : ''}>Collect full now — Keep unsettled (Pay sub-agent later)</option>
+                        <option value="zero">Set sub-agent fees to 0 (Waive / Zero out)</option>
+                    </select>
+                </div>
                 <div class="form-group full-width"><label for="payment_note">Payment Note</label><textarea id="payment_note" rows="3">${ticket.payment_note || ''}</textarea></div>
             </div>
             <div class="form-actions" style="margin-top: 1.5rem; justify-content: space-between;">
@@ -899,26 +921,43 @@ function openPaymentModal(docId) {
     openModal(content, 'large-modal');
     new Datepicker(document.getElementById('payment_paid_date'), { format: 'dd/mm/yyyy', autohide: true, todayHighlight: true });
     const paidChk = document.getElementById('payment_paid');
+    const pnrSyncChk = document.getElementById('payment_pnr_sync');
     const methodSel = document.getElementById('payment_update_method');
     const bankSel = enhanceMobileBankingSelect(methodSel, { defaultBank: pmBank });
     const paidDateIn = document.getElementById('payment_paid_date');
+    const subAgentBox = document.getElementById('paymentSubAgentBox');
+    const subAgentAmountEl = document.getElementById('paymentSubAgentAmount');
+    const subAgentModeSel = document.getElementById('payment_sub_agent_mode');
+
     const sync = () => {
         const enabled = paidChk.checked;
         methodSel.disabled = !enabled;
         if (bankSel) bankSel.disabled = !enabled;
         paidDateIn.disabled = !enabled;
         if (enabled && !paidDateIn.value) paidDateIn.value = dateForInput(formatDateForSheet(new Date()));
+
+        const targetRows = pnrSyncChk?.checked ? pnrTickets : [ticket];
+        const subAgentSum = targetRows.reduce((s, r) => s + Math.max(0, Number(r.sub_agent_fare) || 0), 0);
+        if (subAgentBox) {
+            subAgentBox.style.display = (enabled && subAgentSum > 0) ? '' : 'none';
+        }
+        if (subAgentAmountEl) {
+            subAgentAmountEl.textContent = `${subAgentSum.toLocaleString()} MMK`;
+        }
     };
     paidChk.addEventListener('change', sync);
+    pnrSyncChk?.addEventListener('change', sync);
     sync();
     document.getElementById('partialPayBtn').addEventListener('click', () => openPartialPaymentModal(docId));
     document.getElementById('paymentCancelBtn').addEventListener('click', closeModal);
     document.getElementById('paymentUpdateForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const paid = paidChk.checked;
-        const applyToAll = document.getElementById('payment_pnr_sync')?.checked;
+        const applyToAll = pnrSyncChk?.checked;
+        const subAgentMode = subAgentModeSel?.value || 'settle';
+        const settledNowIso = new Date().toISOString();
         
-        const updateData = {
+        const baseUpdateData = {
             paid,
             payment_method: paid ? formatPaymentMethod(methodSel.value, document.getElementById('payment_update_method_bank')?.value || '') : '',
             paid_date: paid ? formatDateForSheet(paidDateIn.value || new Date()) : '',
@@ -929,29 +968,44 @@ function openPaymentModal(docId) {
         try {
             showToast('Saving payment status...', 'info');
             
-            let ticketsToUpdate = [];
-            if (applyToAll) {
-                ticketsToUpdate = state.allTickets.filter(t =>
-                    normalizePnr(t.booking_reference) === normalizePnr(ticket.booking_reference) &&
-                    !isCanceledTicket(t)
-                );
-            } else {
-                ticketsToUpdate = [ticket];
-            }
+            const ticketsToUpdate = applyToAll ? pnrTickets : [ticket];
 
             const paymentChanges = [
                 { field: 'paid', from: Boolean(ticket.paid), to: Boolean(paid) },
-                { field: 'payment_method', from: ticket.payment_method || '—', to: updateData.payment_method || '—' },
-                { field: 'paid_date', from: ticket.paid_date || '—', to: updateData.paid_date || '—' }
+                { field: 'payment_method', from: ticket.payment_method || '—', to: baseUpdateData.payment_method || '—' },
+                { field: 'paid_date', from: ticket.paid_date || '—', to: baseUpdateData.paid_date || '—' }
             ];
 
-            const auditPayload = createAuditPayload(ticket, `PAYMENT UPDATE: ${paid ? `Paid via ${updateData.payment_method || '—'} on ${updateData.paid_date}` : 'Marked unpaid'}`, {
+            const subAgentNote = (paid && ticketsToUpdate.some(t => Number(t.sub_agent_fare) > 0))
+                ? (subAgentMode === 'hold' ? ' [Sub-agent fee kept unsettled]' : (subAgentMode === 'zero' ? ' [Sub-agent fee set to 0]' : ' [Sub-agent fee settled]'))
+                : '';
+
+            const auditPayload = createAuditPayload(ticket, `PAYMENT UPDATE: ${paid ? `Paid via ${baseUpdateData.payment_method || '—'} on ${baseUpdateData.paid_date}` : 'Marked unpaid'}${subAgentNote}`, {
                 action: 'PAYMENT_UPDATE',
                 changes: paymentChanges,
                 financial: true
             });
 
-            const updates = ticketsToUpdate.map(t => ({ id: t.id, data: updateData }));
+            const updates = ticketsToUpdate.map(t => {
+                const rowData = { ...baseUpdateData };
+                if (paid && (Number(t.sub_agent_fare) || 0) > 0) {
+                    Object.assign(
+                        rowData,
+                        buildSubAgentPaymentPayload(t, subAgentMode, {
+                            paidDate: baseUpdateData.paid_date,
+                            method: baseUpdateData.payment_method,
+                            settledNowIso
+                        })
+                    );
+                } else if (!paid && (Number(t.sub_agent_fare) || 0) > 0) {
+                    rowData.sub_agent_settled = false;
+                    rowData.sub_agent_manually_unsettled = false;
+                    rowData.sub_agent_settled_at = null;
+                    rowData.sub_agent_settled_date = '';
+                    rowData.sub_agent_settlement_method = '';
+                }
+                return { id: t.id, data: rowData };
+            });
             await batchUpdateWithAudit(updates, [auditPayload]);
 
             showToast('Payment updated.', 'success');
@@ -960,6 +1014,266 @@ function openPaymentModal(docId) {
         } catch (error) {
             console.error(error);
             showToast('Failed to update payment.', 'error');
+        }
+    });
+}
+
+/**
+ * Opens a dedicated modal to record a post-issue Seat Purchase (လေယာဉ်ခုံဝယ်ခြင်း)
+ * with Base Fare, Net Amount, Extra Fee, and Gross Commission (auto-applying 60% agent cut).
+ */
+function openSeatPurchaseModal(docId) {
+    const ticket = state.allTickets.find(t => t.id === docId);
+    if (!ticket) return;
+
+    const commissionCut = Number(state.commissionRates?.cut) || 0.60;
+    const cutPct = Math.round(commissionCut * 100);
+    const isSelf = ticket.source === 'self';
+    const route = ticket.departure && ticket.destination
+        ? `${ticket.departure.split(' ')[0]} → ${ticket.destination.split(' ')[0]}`
+        : '—';
+    const sameSectorTickets = state.allTickets.filter(t =>
+        normalizePnr(t.booking_reference) === normalizePnr(ticket.booking_reference) &&
+        !isFeeEntryRow(t) &&
+        !isCanceledTicket(t) &&
+        t.departure === ticket.departure &&
+        t.destination === ticket.destination
+    );
+    const todayInput = dateForInput(formatDateForSheet(new Date()));
+
+    const content = `
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem; gap: 12px; flex-wrap: wrap;">
+            <h2 style="margin:0; display:flex; align-items:center; gap:8px;">
+                <i class="fa-solid fa-chair" style="color:var(--primary-accent, #0F7781);"></i>
+                <span>Add Seat Purchase</span>
+            </h2>
+            ${sameSectorTickets.length > 1 ? `
+                <div class="toggle-switch-container" style="font-size: 0.85rem;">
+                    <label for="seat_apply_all_pax" style="margin-right: 8px;">Apply to all ${sameSectorTickets.length} pax on this sector?</label>
+                    <label class="switch" style="transform: scale(0.8);">
+                        <input type="checkbox" id="seat_apply_all_pax">
+                        <span class="slider round"></span>
+                    </label>
+                </div>
+            ` : ''}
+        </div>
+        <p class="modal-subtitle" style="margin-top: 0;">${escapeHtml(ticket.name || '')} · ${escapeHtml(route)} · PNR ${escapeHtml(ticket.booking_reference || '')} · ${escapeHtml(ticket.airline || '')}</p>
+
+        <div class="manage-preview-card" id="seatPreviewCard" style="display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px; margin-bottom:1rem;">
+            <div><span>Customer Total</span><strong id="seatPrevTotal">0 MMK</strong></div>
+            <div><span>My Comm (${cutPct}%)</span><strong id="seatPrevComm" style="color:#059669;">0 MMK</strong></div>
+            <div><span>My Profit</span><strong id="seatPrevProfit" style="color:#059669;">0 MMK</strong></div>
+            <div><span>Owner Payable</span><strong id="seatPrevPayable">0 MMK</strong></div>
+        </div>
+
+        <form id="seatPurchaseForm" data-id="${docId}">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="seat_label">Seat No. / Type (optional)</label>
+                    <input type="text" id="seat_label" placeholder="e.g. 12A Extra Legroom, Window 4F" autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label for="seat_issued_date">Issued Date</label>
+                    <input type="text" id="seat_issued_date" value="${todayInput}" placeholder="DD/MM/YYYY" autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label for="seat_base_fare">Base Fare (MMK)</label>
+                    <input type="number" id="seat_base_fare" placeholder="0" min="0" step="any">
+                </div>
+                <div class="form-group">
+                    <label for="seat_net_amount">Net Amount (MMK) <span class="req">*</span></label>
+                    <input type="number" id="seat_net_amount" placeholder="0" min="0" step="any" required>
+                </div>
+                <div class="form-group">
+                    <label for="seat_extra_fare">Extra Fee (MMK)</label>
+                    <input type="number" id="seat_extra_fare" placeholder="0" min="0" step="any" value="0">
+                </div>
+                <div class="form-group">
+                    <label for="seat_gross_commission">Total Commission (100% Gross)</label>
+                    <input type="number" id="seat_gross_commission" placeholder="0" min="0" step="any" value="0">
+                    <small style="color: var(--text-secondary); font-size: 0.75rem;">Auto-calculates your ${cutPct}% share below</small>
+                </div>
+                <div class="form-group">
+                    <label for="seat_commission">My Commission (${cutPct}%)</label>
+                    <input type="number" id="seat_commission" placeholder="0" min="0" step="any" value="0">
+                </div>
+                <div class="form-group checkbox-group" style="padding-top: 1.5rem;">
+                    <label for="seat_paid">Paid</label>
+                    <input type="checkbox" id="seat_paid" style="width: 20px; height: 20px;">
+                </div>
+                <div class="form-group">
+                    <label for="seat_payment_method">Payment Method</label>
+                    <select id="seat_payment_method">
+                        <option value="">Select</option>
+                        <option value="KBZ Pay">KBZ Pay</option>
+                        <option value="Mobile Banking">Mobile Banking</option>
+                        <option value="Aya Pay">Aya Pay</option>
+                        <option value="UAB Pay">UAB Pay</option>
+                        <option value="Cash">Cash</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="seat_paid_date">Paid Date</label>
+                    <input type="text" id="seat_paid_date" placeholder="DD/MM/YYYY" autocomplete="off">
+                </div>
+                <div class="form-group full-width">
+                    <label for="seat_note">Note / Remarks (optional)</label>
+                    <textarea id="seat_note" rows="2" placeholder="e.g. Seat 12A purchased after ticketing"></textarea>
+                </div>
+            </div>
+            <div class="form-actions" style="margin-top: 1.5rem;">
+                <button type="button" class="btn btn-secondary" id="seatCancelBtn">Cancel</button>
+                <button type="submit" class="btn btn-primary"><i class="fa-solid fa-check"></i> Save Seat Purchase</button>
+            </div>
+        </form>
+    `;
+
+    openModal(content, 'large-modal');
+    new Datepicker(document.getElementById('seat_issued_date'), { format: 'dd/mm/yyyy', autohide: true, todayHighlight: true });
+    new Datepicker(document.getElementById('seat_paid_date'), { format: 'dd/mm/yyyy', autohide: true, todayHighlight: true });
+
+    const baseIn = document.getElementById('seat_base_fare');
+    const netIn = document.getElementById('seat_net_amount');
+    const extraIn = document.getElementById('seat_extra_fare');
+    const grossCommIn = document.getElementById('seat_gross_commission');
+    const myCommIn = document.getElementById('seat_commission');
+    const paidChk = document.getElementById('seat_paid');
+    const methodSel = document.getElementById('seat_payment_method');
+    const bankSel = enhanceMobileBankingSelect(methodSel);
+    const paidDateIn = document.getElementById('seat_paid_date');
+
+    let manualCommOverride = false;
+
+    const updatePreview = () => {
+        const grossComm = Math.max(0, Number(grossCommIn.value) || 0);
+        if (!manualCommOverride) {
+            myCommIn.value = Math.round(grossComm * commissionCut);
+        }
+        const myComm = Math.max(0, Number(myCommIn.value) || 0);
+        const calc = calculateSeatPurchaseAmounts({
+            baseFare: baseIn.value,
+            netAmount: netIn.value,
+            extraFare: extraIn.value,
+            grossCommission: grossComm,
+            commissionCut,
+            isSelf
+        });
+        const effectiveProfit = myComm + calc.extraFare;
+        const effectivePayable = isSelf ? 0 : Math.max(0, calc.netAmount - myComm);
+
+        document.getElementById('seatPrevTotal').textContent = money(calc.customerTotal);
+        document.getElementById('seatPrevComm').textContent = money(myComm);
+        document.getElementById('seatPrevProfit').textContent = money(effectiveProfit);
+        document.getElementById('seatPrevPayable').textContent = money(effectivePayable);
+    };
+
+    grossCommIn.addEventListener('input', () => {
+        manualCommOverride = false;
+        updatePreview();
+    });
+    myCommIn.addEventListener('input', () => {
+        manualCommOverride = true;
+        updatePreview();
+    });
+    [baseIn, netIn, extraIn].forEach(el => el.addEventListener('input', updatePreview));
+
+    const syncPaid = () => {
+        const enabled = paidChk.checked;
+        methodSel.disabled = !enabled;
+        if (bankSel) bankSel.disabled = !enabled;
+        paidDateIn.disabled = !enabled;
+        if (enabled && !paidDateIn.value) paidDateIn.value = todayInput;
+    };
+    paidChk.addEventListener('change', syncPaid);
+    syncPaid();
+    updatePreview();
+
+    document.getElementById('seatCancelBtn').addEventListener('click', closeModal);
+    document.getElementById('seatPurchaseForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const baseFare = Math.max(0, Number(baseIn.value) || 0);
+        const netAmount = Math.max(0, Number(netIn.value) || 0);
+        const extraFare = Math.max(0, Number(extraIn.value) || 0);
+        const grossCommission = Math.max(0, Number(grossCommIn.value) || 0);
+        const myCommission = Math.max(0, Number(myCommIn.value) || 0);
+        const seatLabel = (document.getElementById('seat_label')?.value || '').trim();
+        const note = (document.getElementById('seat_note')?.value || '').trim();
+        const issuedDate = formatDateForSheet(document.getElementById('seat_issued_date')?.value || new Date());
+        const paid = paidChk.checked;
+        const paymentMethod = paid ? formatPaymentMethod(methodSel.value, document.getElementById('seat_payment_method_bank')?.value || '') : '';
+        const paidDate = paid ? formatDateForSheet(paidDateIn.value || new Date()) : '';
+        const applyAllPax = Boolean(document.getElementById('seat_apply_all_pax')?.checked);
+
+        if (netAmount <= 0 && extraFare <= 0) {
+            showToast('Please enter Net Amount or Extra Fee greater than 0.', 'error');
+            return;
+        }
+        if (paid && methodSel.value === 'Mobile Banking' && !(document.getElementById('seat_payment_method_bank')?.value || '').trim()) {
+            showToast('Please select which bank for Mobile Banking.', 'warning');
+            return;
+        }
+
+        const targets = applyAllPax ? sameSectorTickets : [ticket];
+        const remarkParts = ['Seat Purchase'];
+        if (seatLabel) remarkParts.push(`Seat: ${seatLabel}`);
+        if (grossCommission > 0) remarkParts.push(`Gross Comm: ${grossCommission.toLocaleString()} (${cutPct}% = ${myCommission.toLocaleString()})`);
+        if (note) remarkParts.push(note);
+        const seatRemarks = remarkParts.join(' | ');
+
+        try {
+            showToast(`Saving seat purchase (${targets.length})...`, 'info');
+            for (const t of targets) {
+                const cleanName = String(t.name || '').replace(/\s*\((?:fees|seat(?:\s+fee)?)\)\s*$/i, '').trim();
+                const seatRow = {
+                    name: `${cleanName} (Seat)`,
+                    fee_category: 'seat',
+                    seat_label: seatLabel,
+                    booking_reference: t.booking_reference,
+                    departure: t.departure || '',
+                    destination: t.destination || '',
+                    departing_on: t.departing_on || '',
+                    issued_date: issuedDate,
+                    airline: t.airline || '',
+                    base_fare: baseFare,
+                    net_amount: netAmount,
+                    commission: myCommission,
+                    gross_commission: grossCommission,
+                    commission_cut: commissionCut,
+                    extra_fare: extraFare,
+                    sub_agent_fare: 0,
+                    date_change: 0,
+                    paid,
+                    paid_date: paidDate,
+                    payment_method: paymentMethod,
+                    remarks: seatRemarks,
+                    source: t.source || 'owner',
+                    account_name: t.account_name || '',
+                    account_type: t.account_type || '',
+                    account_link: t.account_link || '',
+                    phone: t.phone || '',
+                    id_no: t.id_no || '',
+                    nrc_no: t.nrc_no || '',
+                    nrc: t.nrc || {},
+                    document_type: t.document_type || '',
+                    passport_no: t.passport_no || ''
+                };
+                await addTicket(seatRow);
+                await saveHistory(t, `SEAT PURCHASE ADDED: ${seatLabel ? `${seatLabel} — ` : ''}Base ${baseFare.toLocaleString()}, Net ${netAmount.toLocaleString()}, Extra ${extraFare.toLocaleString()}, Comm (${cutPct}%) ${myCommission.toLocaleString()} MMK`, {
+                    action: 'SEAT_PURCHASE',
+                    changes: [
+                        { field: 'net_amount', from: 0, to: netAmount },
+                        { field: 'extra_fare', from: 0, to: extraFare },
+                        { field: 'commission', from: 0, to: myCommission }
+                    ],
+                    financial: true
+                });
+            }
+            showToast(`Seat purchase saved (${targets.length} row${targets.length > 1 ? 's' : ''}).`, 'success');
+            closeModal();
+            await reloadManagePnr(ticket.booking_reference);
+        } catch (error) {
+            console.error('Seat purchase save error:', error);
+            showToast(`Failed to save seat purchase: ${error.message}`, 'error');
         }
     });
 }

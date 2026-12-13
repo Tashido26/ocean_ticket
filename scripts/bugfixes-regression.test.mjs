@@ -822,6 +822,58 @@ test('buildPassengerTicketData splits multi-passenger split-PNR itinerary cleanl
     assert.match(html, /DMK - RGN: 1 piece per person, 30 kg \(Purchased\)/);
 });
 
+test('buildSubAgentPaymentPayload supports settle, hold (pay later), and zero (waive) modes', async () => {
+    const { buildSubAgentPaymentPayload } = await import('../utils.js');
+    const ticket = { id: 't1', sub_agent_fare: 20000 };
+
+    const settle = buildSubAgentPaymentPayload(ticket, 'settle', { paidDate: '13-Dec-2026', method: 'KBZ Pay' });
+    assert.equal(settle.sub_agent_settled, true);
+    assert.equal(settle.sub_agent_manually_unsettled, false);
+    assert.equal(settle.sub_agent_settled_date, '13-Dec-2026');
+
+    const hold = buildSubAgentPaymentPayload(ticket, 'hold', { paidDate: '13-Dec-2026', method: 'KBZ Pay' });
+    assert.equal(hold.sub_agent_settled, false);
+    assert.equal(hold.sub_agent_manually_unsettled, true);
+    assert.equal(hold.sub_agent_fare, undefined); // preserves original sub_agent_fare
+
+    const zero = buildSubAgentPaymentPayload(ticket, 'zero');
+    assert.equal(zero.sub_agent_fare, 0);
+    assert.equal(zero.sub_agent_settled, false);
+    assert.equal(zero.sub_agent_manually_unsettled, false);
+});
+
+test('calculateSeatPurchaseAmounts applies 60% commission cut and isFeeEntryRow recognizes Seat rows', async () => {
+    const { calculateSeatPurchaseAmounts, isFeeEntryRow } = await import('../utils.js');
+
+    const res = calculateSeatPurchaseAmounts({
+        baseFare: 50000,
+        netAmount: 55000,
+        extraFare: 10000,
+        grossCommission: 10000,
+        commissionCut: 0.60,
+        isSelf: false
+    });
+    assert.equal(res.myCommission, 6000);
+    assert.equal(res.customerTotal, 65000);
+    assert.equal(res.myProfit, 16000);
+    assert.equal(res.ownerPayable, 49000);
+
+    // Self-purchased seat has 0 owner payable
+    const selfRes = calculateSeatPurchaseAmounts({
+        baseFare: 50000,
+        netAmount: 55000,
+        extraFare: 10000,
+        grossCommission: 10000,
+        commissionCut: 0.60,
+        isSelf: true
+    });
+    assert.equal(selfRes.ownerPayable, 0);
+
+    assert.equal(isFeeEntryRow({ name: 'AUNG AUNG (Seat)' }), true);
+    assert.equal(isFeeEntryRow({ name: 'AUNG AUNG', fee_category: 'seat' }), true);
+    assert.equal(isFeeEntryRow({ name: 'AUNG AUNG' }), false);
+});
+
 
 
 

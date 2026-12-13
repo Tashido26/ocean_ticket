@@ -735,7 +735,83 @@ export function isTicketPaid(ticket) {
 export function isFeeEntryRow(ticket) {
     const name = String(ticket?.name || '');
     const remarks = String(ticket?.remarks || '').toLowerCase();
-    return /\(fees\)\s*$/i.test(name) || remarks.includes('fee entry');
+    const category = String(ticket?.fee_category || '').toLowerCase();
+    return /\((?:fees|seat(?:\s+fee)?)\)\s*$/i.test(name) || remarks.includes('fee entry') || category === 'seat';
+}
+
+/**
+ * Calculates financial amounts for an add-on Seat Purchase row.
+ * Commission entered is the 100% gross commission; agent keeps `commissionCut` (default 60%).
+ */
+export function calculateSeatPurchaseAmounts({
+    baseFare = 0,
+    netAmount = 0,
+    extraFare = 0,
+    grossCommission = 0,
+    commissionCut = 0.60,
+    isSelf = false
+} = {}) {
+    const base = Math.max(0, Number(baseFare) || 0);
+    const net = Math.max(0, Number(netAmount) || 0);
+    const extra = Math.max(0, Number(extraFare) || 0);
+    const grossComm = Math.max(0, Number(grossCommission) || 0);
+    const cut = Number.isFinite(Number(commissionCut)) ? Number(commissionCut) : 0.60;
+    const myCommission = Math.round(grossComm * cut);
+    const customerTotal = net + extra;
+    const myProfit = myCommission + extra;
+    const ownerPayable = isSelf ? 0 : Math.max(0, net - myCommission);
+    return {
+        baseFare: base,
+        netAmount: net,
+        extraFare: extra,
+        grossCommission: grossComm,
+        commissionCut: cut,
+        myCommission,
+        customerTotal,
+        myProfit,
+        ownerPayable
+    };
+}
+
+/**
+ * Builds the Firestore update fields for a ticket's sub-agent fee when marking a ticket as Paid.
+ * mode: 'settle' (deduct & settle now) | 'hold' (collect full now, keep unsettled to pay later) | 'zero' (waive / set to 0)
+ */
+export function buildSubAgentPaymentPayload(ticket, mode = 'settle', { paidDate = '', method = '', settledNowIso = '' } = {}) {
+    const subFare = Math.max(0, Number(ticket?.sub_agent_fare) || 0);
+    if (subFare <= 0) return {};
+
+    if (mode === 'zero') {
+        return {
+            sub_agent_fare: 0,
+            sub_agent_settled: false,
+            sub_agent_manually_unsettled: false,
+            sub_agent_settled_at: null,
+            sub_agent_settled_date: '',
+            sub_agent_settlement_method: '',
+            sub_agent_settlement_note: 'Sub-agent fee waived / set to 0'
+        };
+    }
+
+    if (mode === 'hold') {
+        return {
+            sub_agent_settled: false,
+            sub_agent_manually_unsettled: true,
+            sub_agent_settled_at: null,
+            sub_agent_settled_date: '',
+            sub_agent_settlement_method: '',
+            sub_agent_settlement_note: 'Collected full; sub-agent fee to be settled later'
+        };
+    }
+
+    // Default: 'settle'
+    return {
+        sub_agent_settled: true,
+        sub_agent_manually_unsettled: false,
+        sub_agent_settled_at: settledNowIso || new Date().toISOString(),
+        sub_agent_settled_date: paidDate || '',
+        sub_agent_settlement_method: method || 'Deducted from Ticket Fare'
+    };
 }
 
 /**

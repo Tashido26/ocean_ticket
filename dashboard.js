@@ -18,6 +18,7 @@ import {
     isTicketPaid,
     isFeeEntryRow,
     isCanceledTicket,
+    buildSubAgentPaymentPayload,
     renderAirlineName,
     renderPhoneticExpansionHtml,
     wirePhoneticToggle,
@@ -2070,6 +2071,18 @@ function openBulkAccountPayModal(acc) {
                     </div>
                 </div>
 
+                <div id="bulkPaySubAgentBox" style="display:none; margin-top:12px; padding:10px 12px; border-radius:10px; background:rgba(245, 158, 11, 0.08); border:1px solid rgba(245, 158, 11, 0.35);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:0.82rem; font-weight:700; color:#b45309;">
+                        <span><i class="fa-solid fa-handshake"></i> Sub-Agent Fees Handling</span>
+                        <span id="bulkPaySubAgentAmount">0 MMK</span>
+                    </div>
+                    <select id="bulkPaySubAgentMode" style="width:100%; font-size:0.84rem;">
+                        <option value="settle" selected>Settle sub-agent fees now (Deducted from ticket fare)</option>
+                        <option value="hold">Collect full now — Keep unsettled (Pay sub-agent later)</option>
+                        <option value="zero">Set sub-agent fees to 0 (Waive / Zero out)</option>
+                    </select>
+                </div>
+
                 <div class="bulk-pay-actions" style="margin-top:14px;">
                     <button type="button" class="btn btn-secondary" id="bulkPayCancelBtn">Cancel</button>
                     <button type="submit" class="btn btn-primary" id="bulkPayConfirmBtn" style="background:#059669; border-color:#059669;">
@@ -2098,17 +2111,44 @@ function openBulkAccountPayModal(acc) {
     const confirmText = document.getElementById('bulkPayConfirmText');
     const cancelBtn = document.getElementById('bulkPayCancelBtn');
     const formEl = document.getElementById('bulkPayAccountForm');
+    const subAgentBox = document.getElementById('bulkPaySubAgentBox');
+    const subAgentAmountEl = document.getElementById('bulkPaySubAgentAmount');
+    const subAgentModeEl = document.getElementById('bulkPaySubAgentMode');
 
     const getSelectedItems = () => {
         const checkedKeys = new Set(itemChecks.filter(c => c.checked).map(c => c.value));
         return allItems.filter(item => checkedKeys.has(item.key));
     };
 
+    const getSelectedSubAgentTotal = (chosen) => {
+        let total = 0;
+        const seen = new Set();
+        chosen.filter(i => i.type === 'ticket').forEach(item => {
+            (item.ticketRows || []).forEach(t => {
+                if (!t || !t.id || seen.has(t.id) || isCanceledTicket(t) || isTicketPaid(t)) return;
+                seen.add(t.id);
+                total += Math.max(0, Number(t.sub_agent_fare) || 0);
+            });
+        });
+        return total;
+    };
+
     const syncSelectionUi = () => {
         const chosen = getSelectedItems();
-        const sum = chosen.reduce((s, it) => s + it.amount, 0);
+        const subAgentTotal = getSelectedSubAgentTotal(chosen);
+        const mode = subAgentModeEl?.value || 'settle';
+        const baseSum = chosen.reduce((s, it) => s + it.amount, 0);
+        // item.amount is already net of sub_agent_fare when unsettled; if collecting full (hold), add subAgentTotal back
+        const displaySum = (mode === 'hold' && subAgentTotal > 0) ? (baseSum + subAgentTotal) : baseSum;
+
+        if (subAgentBox) {
+            subAgentBox.style.display = subAgentTotal > 0 ? '' : 'none';
+        }
+        if (subAgentAmountEl) {
+            subAgentAmountEl.textContent = `${formatDashboardAmount(subAgentTotal)} MMK`;
+        }
         if (selectedLabel) selectedLabel.textContent = `${chosen.length} of ${allItems.length} selected`;
-        if (selectedTotal) selectedTotal.textContent = `${formatDashboardAmount(sum)} MMK`;
+        if (selectedTotal) selectedTotal.textContent = `${formatDashboardAmount(displaySum)} MMK`;
         if (confirmBtn) confirmBtn.disabled = chosen.length === 0;
         if (confirmText) confirmText.textContent = chosen.length === allItems.length
             ? `Confirm Pay All (${chosen.length})`
@@ -2118,6 +2158,9 @@ function openBulkAccountPayModal(acc) {
             selectAllChk.indeterminate = chosen.length > 0 && chosen.length < allItems.length;
         }
     };
+
+    subAgentModeEl?.addEventListener('change', syncSelectionUi);
+    syncSelectionUi();
 
     selectAllChk?.addEventListener('change', () => {
         itemChecks.forEach(c => { c.checked = selectAllChk.checked; });
@@ -2186,11 +2229,16 @@ function openBulkAccountPayModal(acc) {
                         payment_note: note || `Bulk paid (${acc.accountDisplayLabel})`
                     };
 
-                    if ((Number(t.sub_agent_fare) || 0) > 0 && !t.sub_agent_settled) {
-                        updatePayload.sub_agent_settled = true;
-                        updatePayload.sub_agent_settled_at = settledNowIso;
-                        updatePayload.sub_agent_settled_date = paidDateFormatted;
-                        updatePayload.sub_agent_settlement_method = method || 'Deducted from Ticket Fare';
+                    const subAgentMode = subAgentModeEl?.value || 'settle';
+                    if ((Number(t.sub_agent_fare) || 0) > 0) {
+                        Object.assign(
+                            updatePayload,
+                            buildSubAgentPaymentPayload(t, subAgentMode, {
+                                paidDate: paidDateFormatted,
+                                method,
+                                settledNowIso
+                            })
+                        );
                     }
 
                     ticketUpdates.push({ id: t.id, data: updatePayload });
