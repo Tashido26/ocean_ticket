@@ -1058,27 +1058,72 @@ function setupEventListeners() {
     const invoiceClearBtn = document.getElementById('invoiceClearBtn');
     const invoiceForm = document.getElementById('invoiceForm');
 
-    // Dynamic price adjustments display logic
-    function createAdjustmentField(name, pnr, leg, label) {
+    // Dynamic route/fee inclusion & price adjustments display logic
+    function createAdjustmentField(name, pnr, leg, label, ticket = null) {
+        const isFee = ticket ? isFeeEntryRow(ticket) : false;
+        const excludeFeesMode = document.getElementById('invoice_fee_filter')?.value === 'ticket_only';
+        const isInitiallyChecked = !(excludeFeesMode && isFee);
+        const dateChangeAmt = (excludeFeesMode && !isFee)
+            ? 0
+            : (Number(ticket?.date_change || ticket?.date_change_fee || ticket?.date_change_fees) || 0);
+        const itemAmt = ticket
+            ? (Number(ticket.net_amount) || 0) + (Number(ticket.extra_fare) || 0) + (Number(ticket.sub_agent_fare) || 0) + dateChangeAmt
+            : null;
+
         const fg = document.createElement('div');
         fg.style.display = 'flex';
         fg.style.flexDirection = 'column';
-        fg.style.gap = '0.25rem';
+        fg.style.gap = '0.3rem';
         fg.style.flex = '1';
-        fg.style.minWidth = '140px';
-        
-        const lbl = document.createElement('label');
-        lbl.style.fontSize = '0.75rem';
-        lbl.style.color = 'var(--text-secondary)';
-        lbl.textContent = label;
-        
+        fg.style.minWidth = '180px';
+        fg.style.transition = 'opacity 0.15s ease';
+
+        const topRow = document.createElement('label');
+        topRow.style.display = 'flex';
+        topRow.style.alignItems = 'center';
+        topRow.style.gap = '0.45rem';
+        topRow.style.fontSize = '0.78rem';
+        topRow.style.color = 'var(--text-secondary)';
+        topRow.style.cursor = 'pointer';
+        topRow.style.margin = '0';
+
+        const includeChk = document.createElement('input');
+        includeChk.type = 'checkbox';
+        includeChk.className = 'invoice-include-check';
+        includeChk.checked = isInitiallyChecked;
+        if (ticket?.id !== undefined && ticket?.id !== null) {
+            includeChk.dataset.ticketId = String(ticket.id);
+        }
+        includeChk.dataset.isFee = isFee ? 'true' : 'false';
+        includeChk.style.width = '15px';
+        includeChk.style.height = '15px';
+        includeChk.style.flex = 'none';
+        includeChk.style.cursor = 'pointer';
+
+        const lblText = document.createElement('span');
+        const datePart = ticket?.departing_on ? ` · ${ticket.departing_on}` : '';
+        const amtPart = itemAmt !== null ? ` — ${itemAmt.toLocaleString()} MMK` : '';
+        lblText.textContent = `${label}${datePart}${amtPart}`;
+
+        topRow.appendChild(includeChk);
+        if (isFee) {
+            const feeBadge = document.createElement('span');
+            feeBadge.textContent = 'FEE';
+            feeBadge.style.cssText = 'font-size:0.65rem;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(245,158,11,0.16);color:#b45309;flex:none;';
+            topRow.appendChild(feeBadge);
+        }
+        topRow.appendChild(lblText);
+
         const input = document.createElement('input');
         input.type = 'number';
-        input.placeholder = 'e.g. +5000 or -2000';
+        input.placeholder = 'Price adjust (e.g. +5000 or -2000)';
         input.className = 'invoice-adjust-input';
         input.dataset.name = name;
         input.dataset.pnr = pnr;
         input.dataset.leg = leg;
+        if (ticket?.id !== undefined && ticket?.id !== null) {
+            input.dataset.ticketId = String(ticket.id);
+        }
         input.style.padding = '0.35rem 0.5rem';
         input.style.fontSize = '0.8rem';
         input.style.border = '1px solid var(--border-color)';
@@ -1086,8 +1131,15 @@ function setupEventListeners() {
         input.style.width = '100%';
         input.style.background = 'var(--surface)';
         input.style.color = 'var(--text-primary)';
-        
-        fg.appendChild(lbl);
+
+        const syncCheckedVisual = () => {
+            fg.style.opacity = includeChk.checked ? '1' : '0.5';
+            input.disabled = !includeChk.checked;
+        };
+        includeChk.addEventListener('change', syncCheckedVisual);
+        syncCheckedVisual();
+
+        fg.appendChild(topRow);
         fg.appendChild(input);
         return fg;
     }
@@ -1173,20 +1225,28 @@ function setupEventListeners() {
             if (g.outbound || g.return) {
                 if (g.outbound) {
                     const route = `${(g.outbound.departure || '').split(' ')[0]}→${(g.outbound.destination || '').split(' ')[0]}`;
-                    const fg = createAdjustmentField(g.name, g.pnr, 'outbound', `Outbound (${route})`);
+                    const fg = createAdjustmentField(g.name, g.pnr, 'outbound', `Outbound (${route})`, g.outbound);
                     inputsEl.appendChild(fg);
                 }
                 if (g.return) {
                     const route = `${(g.return.departure || '').split(' ')[0]}→${(g.return.destination || '').split(' ')[0]}`;
-                    const fg = createAdjustmentField(g.name, g.pnr, 'return', `Return (${route})`);
+                    const fg = createAdjustmentField(g.name, g.pnr, 'return', `Return (${route})`, g.return);
                     inputsEl.appendChild(fg);
                 }
+                g.others.forEach((t, i) => {
+                    const route = `${(t.departure || '').split(' ')[0]}→${(t.destination || '').split(' ')[0]}`;
+                    const legVal = t.leg || `other_${i}`;
+                    const itemLabel = isFeeEntryRow(t) ? `Date Change / Fee (${route})` : `${route}`;
+                    const fg = createAdjustmentField(g.name, g.pnr, legVal, itemLabel, t);
+                    inputsEl.appendChild(fg);
+                });
             } else {
                 // Outbound leg as default if leg is not tagged
                 g.others.forEach((t, i) => {
                     const route = `${(t.departure || '').split(' ')[0]}→${(t.destination || '').split(' ')[0]}`;
                     const legVal = t.leg || (i === 0 ? 'outbound' : `other_${i}`);
-                    const fg = createAdjustmentField(g.name, g.pnr, legVal, `${route}`);
+                    const itemLabel = isFeeEntryRow(t) ? `Date Change / Fee (${route})` : `${route}`;
+                    const fg = createAdjustmentField(g.name, g.pnr, legVal, itemLabel, t);
                     inputsEl.appendChild(fg);
                 });
             }
@@ -1203,6 +1263,12 @@ function setupEventListeners() {
         if (!invoicePnrClearBtn || !pnrListInput) return;
         invoicePnrClearBtn.hidden = !pnrListInput.value.trim();
     };
+    const invoiceFeeFilterEl = document.getElementById('invoice_fee_filter');
+    if (invoiceFeeFilterEl) {
+        invoiceFeeFilterEl.addEventListener('change', () => {
+            updateInvoiceAdjustmentsSection();
+        });
+    }
     if (pnrListInput) {
         pnrListInput.addEventListener('input', () => {
             syncInvoicePnrClearBtn();
@@ -1317,6 +1383,16 @@ function setupEventListeners() {
         }
 
         const selection = grouping.value === 'passenger' ? passengerSelection() : null;
+        const excludeFees = !selection && document.getElementById('invoice_fee_filter')?.value === 'ticket_only';
+        const excludedIds = !selection
+            ? new Set(
+                [...document.querySelectorAll('.invoice-include-check:not(:checked)')]
+                    .map(el => el.dataset.ticketId)
+                    .filter(Boolean)
+            )
+            : new Set();
+        const invoiceOptions = { excludeFees, excludedIds };
+
         if (selection) {
             try {
                 selectPassengerTickets(state.allTickets, pnrList, selection, type, isTicketPaid);
@@ -1326,7 +1402,7 @@ function setupEventListeners() {
                 return;
             }
         }
-        const scenario = selection ? { type: 'SEPARATE', canChoose: false } : analyzeInvoiceScenario(pnrList);
+        const scenario = selection ? { type: 'SEPARATE', canChoose: false } : analyzeInvoiceScenario(pnrList, invoiceOptions);
         if (scenario.type === 'ERROR') {
             showServiceToast('invoiceToast', scenario.message, 'error');
             return;
@@ -1342,13 +1418,17 @@ function setupEventListeners() {
             if (ok) addRecentActivity('invoice', `${type} — ${pnrList.join(', ')}`, (isShare ? 'SHARE' : format).toUpperCase());
         };
 
-        // Collect adjustments
+        // Collect adjustments (only for included items)
         const adjustments = {};
         document.querySelectorAll('.invoice-adjust-input').forEach(input => {
+            if (input.disabled) return;
             const val = input.value;
             if (val !== '' && !isNaN(val)) {
                 const key = `${input.dataset.name}_${String(input.dataset.pnr || '').trim().toUpperCase()}_${input.dataset.leg}`;
                 adjustments[key] = Number(val);
+                if (input.dataset.ticketId) {
+                    adjustments[`id:${input.dataset.ticketId}`] = Number(val);
+                }
             }
         });
 
@@ -1359,9 +1439,9 @@ function setupEventListeners() {
                 showInvoiceOptionModal(async (selectedMode) => {
                     try {
                         if (activeFormat === 'photo') {
-                            await generateInvoiceImage(pnrList, type, date, selectedMode, brand, adjustments, null, isShare);
+                            await generateInvoiceImage(pnrList, type, date, selectedMode, brand, adjustments, null, isShare, invoiceOptions);
                         } else {
-                            await generateInvoice(pnrList, type, date, selectedMode, brand, adjustments);
+                            await generateInvoice(pnrList, type, date, selectedMode, brand, adjustments, null, invoiceOptions);
                         }
                         onDone(true, `${type} generated successfully!`);
                     } catch (err) {
@@ -1371,9 +1451,9 @@ function setupEventListeners() {
                 });
             } else {
                 if (activeFormat === 'photo') {
-                    await generateInvoiceImage(pnrList, type, date, 'auto', brand, adjustments, selection, isShare);
+                    await generateInvoiceImage(pnrList, type, date, 'auto', brand, adjustments, selection, isShare, invoiceOptions);
                 } else {
-                    await generateInvoice(pnrList, type, date, 'auto', brand, adjustments, selection);
+                    await generateInvoice(pnrList, type, date, 'auto', brand, adjustments, selection, invoiceOptions);
                 }
                 onDone(true, `${type} generated successfully!`);
             }
@@ -1397,6 +1477,9 @@ function setupEventListeners() {
             document.getElementById('invoice_date').value = '';
             document.getElementById('document_type').value = 'Invoice';
             document.getElementById('invoice_brand').value = 'ocean';
+            if (document.getElementById('invoice_fee_filter')) {
+                document.getElementById('invoice_fee_filter').value = 'all';
+            }
             const wrapper = document.getElementById('invoice_adjustments_wrapper');
             if (wrapper) wrapper.style.display = 'none';
             const container = document.getElementById('invoice_adjustments_list');

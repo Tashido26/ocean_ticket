@@ -31,3 +31,46 @@ export function receiptPaymentLabels(tickets, isPaid) {
         totalLabel: allPaid ? 'Amount Received' : 'Voucher Total'
     };
 }
+
+
+/**
+ * Removes fee / balance rows (Date Change, Seat, other "(Fees)" rows) from an invoice ticket list
+ * and zeroes any date-change amount stored directly on the original ticket rows, so the document
+ * only shows the originally issued route(s).
+ * @param {Array} tickets
+ * @param {(t: object) => boolean} isFeeRow
+ */
+export function excludeFeeRowsForInvoice(tickets, isFeeRow) {
+    return (tickets || [])
+        .filter(t => !isFeeRow(t))
+        .map(t => ({ ...t, date_change: 0, date_change_fee: 0, date_change_fees: 0 }));
+}
+
+/**
+ * Filters PNR tickets for Invoice / Receipt generation according to fee & per-item exclusions.
+ * - `excludeFees`: drops `(Fees)` / `(Seat)` rows and zeroes inline `date_change` on base tickets.
+ * - `excludedIds`: drops specific ticket IDs unchecked by the user (e.g. a single leg or fee row).
+ */
+export function filterTicketsForInvoice(tickets, options = {}, isFeeRow = () => false) {
+    const excludeFees = Boolean(options?.excludeFees);
+    const excludedIds = options?.excludedIds instanceof Set
+        ? options.excludedIds
+        : new Set((options?.excludedIds || []).map(String));
+
+    let result = (tickets || []).filter(t => {
+        if (!t) return false;
+        if (t.id !== undefined && t.id !== null && excludedIds.has(String(t.id))) return false;
+        if (excludeFees && isFeeRow(t)) return false;
+        return true;
+    });
+
+    if (excludeFees) {
+        result = result.map(t => ({
+            ...t,
+            date_change: 0,
+            date_change_fee: 0,
+            date_change_fees: 0
+        }));
+    }
+    return result;
+}

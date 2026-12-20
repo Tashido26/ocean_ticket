@@ -5,7 +5,7 @@ import { loadDocumentLibraries } from './document-libraries.js';
  */
 
 import { formatDateToDMMMY, parseSheetDate, showToast, isFeeEntryRow, isTicketPaid } from './utils.js';
-import { selectPassengerTickets, receiptPaymentLabels } from './invoice-selection.mjs';
+import { selectPassengerTickets, receiptPaymentLabels, filterTicketsForInvoice } from './invoice-selection.mjs';
 import { state } from './state.js';
 
 const INVOICE_THEME = {
@@ -742,7 +742,7 @@ function getOriginalTravelDate(pnr) {
 
 function formatClientNameDisplay(name) {
     if (!name) return '';
-    return name.replace(/\s*\(\s*fees\s*\)\s*$/i, '').trim();
+    return name.replace(/\s*\(\s*(?:fees|seat(?:\s+fee)?)\s*\)\s*$/i, '').trim();
 }
 
 function buildInvoiceGroups(tickets, mode) {
@@ -781,7 +781,8 @@ function buildInvoiceLineItems(groupTickets, mode) {
         let prefix = '';
 
         if (isFee) {
-            prefix = 'Date Change Fee: ';
+            const isSeat = String(ticket.fee_category || '').toLowerCase() === 'seat' || /\(seat(?:\s+fee)?\)\s*$/i.test(String(ticket.name || ''));
+            prefix = isSeat ? 'Seat Fee: ' : 'Date Change Fee: ';
         } else {
             const currentPnr = getTicketPnr(ticket);
             const hasFeeInGroup = groupTickets.some(t => getTicketPnr(t) === currentPnr && isFeeEntryRow(t));
@@ -1612,16 +1613,21 @@ function getRouteSignature(ticket) {
     return `${departure}-${destination}|${date}`;
 }
 
-export function analyzeInvoiceScenario(pnrList) {
+export function analyzeInvoiceScenario(pnrList, options = {}) {
     if (!pnrList || pnrList.length === 0) {
         return { type: 'ERROR', message: 'No PNRs provided.' };
     }
 
     const cleanPnrs = new Set(pnrList.map((pnr) => normalizePnr(pnr)).filter(Boolean));
-    const tickets = state.allTickets.filter((ticket) => cleanPnrs.has(getTicketPnr(ticket)));
+    const rawTickets = state.allTickets.filter((ticket) => cleanPnrs.has(getTicketPnr(ticket)));
 
-    if (tickets.length === 0) {
+    if (rawTickets.length === 0) {
         return { type: 'ERROR', message: 'No matching tickets found.' };
+    }
+
+    const tickets = filterTicketsForInvoice(rawTickets, options, isFeeEntryRow);
+    if (tickets.length === 0) {
+        return { type: 'ERROR', message: 'No routes or items remaining after excluding fees. Please keep at least one route selected.' };
     }
 
     const uniquePnrs = [...new Set(tickets.map((ticket) => getTicketPnr(ticket)))];
@@ -1677,7 +1683,7 @@ export function analyzeInvoiceScenario(pnrList) {
     return { code: 'DEFAULT', type: 'COMBINED', canChoose: false };
 }
 
-export async function generateInvoice(pnrList, type = 'Invoice', dateStr = null, forcedMode = 'auto', brandKey = 'ocean', adjustments = null, selection = null) {
+export async function generateInvoice(pnrList, type = 'Invoice', dateStr = null, forcedMode = 'auto', brandKey = 'ocean', adjustments = null, selection = null, options = {}) {
     await loadDocumentLibraries('pdf', 'table');
     const cleanPnrs = new Set(pnrList.map((pnr) => normalizePnr(pnr)).filter(Boolean));
     let tickets = state.allTickets.filter((ticket) => cleanPnrs.has(getTicketPnr(ticket)));
@@ -1685,10 +1691,12 @@ export async function generateInvoice(pnrList, type = 'Invoice', dateStr = null,
         tickets = selectPassengerTickets(state.allTickets, pnrList, selection, type, isTicketPaid);
         forcedMode = 'separate';
         adjustments = null;
+    } else {
+        tickets = filterTicketsForInvoice(tickets, options, isFeeEntryRow);
     }
 
     if (tickets.length === 0) {
-        showToast('No tickets found.', 'error');
+        showToast('No tickets or routes selected to generate.', 'error');
         return;
     }
 
@@ -1697,10 +1705,14 @@ export async function generateInvoice(pnrList, type = 'Invoice', dateStr = null,
         tickets = tickets.map(ticket => {
             const pnr = getTicketPnr(ticket);
             const key = `${ticket.name}_${pnr}_${ticket.leg || 'outbound'}`;
-            if (adjustments[key] !== undefined && adjustments[key] !== '') {
+            const idKey = ticket.id ? `id:${ticket.id}` : '';
+            const rawAdj = (idKey && adjustments[idKey] !== undefined && adjustments[idKey] !== '')
+                ? adjustments[idKey]
+                : adjustments[key];
+            if (rawAdj !== undefined && rawAdj !== '') {
                 return {
                     ...ticket,
-                    extra_fare: (ticket.extra_fare || 0) + (Number(adjustments[key]) || 0)
+                    extra_fare: (ticket.extra_fare || 0) + (Number(rawAdj) || 0)
                 };
             }
             return ticket;
@@ -1709,7 +1721,7 @@ export async function generateInvoice(pnrList, type = 'Invoice', dateStr = null,
 
     let mode = forcedMode;
     if (mode === 'auto') {
-        const scenario = analyzeInvoiceScenario(pnrList);
+        const scenario = analyzeInvoiceScenario(pnrList, options);
         if (scenario.type === 'ERROR') {
             showToast(scenario.message, 'error');
             return;
@@ -1735,7 +1747,7 @@ export async function generateInvoice(pnrList, type = 'Invoice', dateStr = null,
     doc.save(`${safeName}_${safeBrand}_${type}.pdf`);
 }
 
-export async function generateInvoiceImage(pnrList, type = 'Invoice', dateStr = null, forcedMode = 'auto', brandKey = 'ocean', adjustments = null, selection = null, isShare = false) {
+export async function generateInvoiceImage(pnrList, type = 'Invoice', dateStr = null, forcedMode = 'auto', brandKey = 'ocean', adjustments = null, selection = null, isShare = false, options = {}) {
     await loadDocumentLibraries('canvas');
     try {
         await loadHtml2Canvas();
@@ -1751,10 +1763,12 @@ export async function generateInvoiceImage(pnrList, type = 'Invoice', dateStr = 
         tickets = selectPassengerTickets(state.allTickets, pnrList, selection, type, isTicketPaid);
         forcedMode = 'separate';
         adjustments = null;
+    } else {
+        tickets = filterTicketsForInvoice(tickets, options, isFeeEntryRow);
     }
 
     if (tickets.length === 0) {
-        showToast('No tickets found.', 'error');
+        showToast('No tickets or routes selected to generate.', 'error');
         return;
     }
 
@@ -1763,10 +1777,14 @@ export async function generateInvoiceImage(pnrList, type = 'Invoice', dateStr = 
         tickets = tickets.map(ticket => {
             const pnr = getTicketPnr(ticket);
             const key = `${ticket.name}_${pnr}_${ticket.leg || 'outbound'}`;
-            if (adjustments[key] !== undefined && adjustments[key] !== '') {
+            const idKey = ticket.id ? `id:${ticket.id}` : '';
+            const rawAdj = (idKey && adjustments[idKey] !== undefined && adjustments[idKey] !== '')
+                ? adjustments[idKey]
+                : adjustments[key];
+            if (rawAdj !== undefined && rawAdj !== '') {
                 return {
                     ...ticket,
-                    extra_fare: (ticket.extra_fare || 0) + (Number(adjustments[key]) || 0)
+                    extra_fare: (ticket.extra_fare || 0) + (Number(rawAdj) || 0)
                 };
             }
             return ticket;
@@ -1775,7 +1793,7 @@ export async function generateInvoiceImage(pnrList, type = 'Invoice', dateStr = 
 
     let mode = forcedMode;
     if (mode === 'auto') {
-        const scenario = analyzeInvoiceScenario(pnrList);
+        const scenario = analyzeInvoiceScenario(pnrList, options);
         if (scenario.type === 'ERROR') {
             showToast(scenario.message, 'error');
             return;

@@ -1955,8 +1955,16 @@
                                     <label for="invoice_date">Date</label>
                                     <input type="text" id="invoice_date" placeholder="DD/MM/YYYY" required autocomplete="off">
                                 </div>
+
+                                <div class="form-group">
+                                    <label for="invoice_fee_filter">Include Items</label>
+                                    <select id="invoice_fee_filter">
+                                        <option value="all" selected>Ticket + Fees (All)</option>
+                                        <option value="ticket_only">Ticket Route Only (Exclude Date Change / Fees)</option>
+                                    </select>
+                                </div>
                                 <div id="invoice_adjustments_wrapper" style="display: none; grid-column: 1 / -1; margin-top: 0.5rem; padding: 1rem; border-top: 1px solid var(--line); background: var(--surface-soft); border-radius: 8px;">
-                                    <h3 style="font-size: 0.85rem; font-weight: 700; margin-bottom: 0.5rem; text-transform: uppercase; color: var(--text-secondary);">Price Adjustments (Optional)</h3>
+                                    <h3 style="font-size: 0.85rem; font-weight: 700; margin-bottom: 0.5rem; text-transform: uppercase; color: var(--text-secondary);">Included Routes / Fees &amp; Price Adjustments (Optional)</h3>
                                     <div id="invoice_adjustments_list" style="display: grid; gap: 0.75rem;"></div>
                                 </div>
                             </form>
@@ -2934,17 +2942,17 @@
     "./china-airlines-parser.mjs": "./china-airlines-parser.mjs?v=569d8f51",
     "./clients.js": "./clients.js?v=a4978925",
     "./config.js": "./config.js?v=b2d536e8",
-    "./dashboard.js": "./dashboard.js?v=d5ab0687",
+    "./dashboard.js": "./dashboard.js?v=b54d01df",
     "./db.js": "./db.js?v=584fb002",
     "./document-libraries.js": "./document-libraries.js?v=7c5a726d",
     "./documents.js": "./documents.js?v=cfee9d8d",
     "./firebase-config.js": "./firebase-config.js?v=aab230c1",
     "./history.js": "./history.js?v=e6df389c",
     "./hotel.js": "./hotel.js?v=5036b396",
-    "./invoice-selection.mjs": "./invoice-selection.mjs?v=103d4c95",
-    "./invoice.js": "./invoice.js?v=cff528c0",
-    "./main.js": "./main.js?v=6c48899a",
-    "./manage.js": "./manage.js?v=209115e9",
+    "./invoice-selection.mjs": "./invoice-selection.mjs?v=abab0ccc",
+    "./invoice.js": "./invoice.js?v=4dc4508a",
+    "./main.js": "./main.js?v=f1bf77ff",
+    "./manage.js": "./manage.js?v=5044b7c5",
     "./nrc-data.js": "./nrc-data.js?v=ad9f8d7e",
     "./passport-ocr.js": "./passport-ocr.js?v=a2735b46",
     "./passport-parser.mjs": "./passport-parser.mjs?v=318d5b2e",
@@ -2955,11 +2963,11 @@
     "./state.js": "./state.js?v=7bc2f9f5",
     "./tickets.js": "./tickets.js?v=c2b38ab0",
     "./ui.js": "./ui.js?v=81a79fde",
-    "./utils.js": "./utils.js?v=1a24accc",
+    "./utils.js": "./utils.js?v=9b70d255",
     "./visa.js": "./visa.js?v=999294f1"
   }
 }
     </script>
-    <script src="main.js?v=6c48899a" type="module"></script>
+    <script src="main.js?v=f1bf77ff" type="module"></script>
 </body>
 </html>
