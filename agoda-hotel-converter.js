@@ -1930,7 +1930,7 @@ export function detectWrongDocTypeForHotel(rawText) {
         /\bBaggage\s+allowance\b/i,
         /\bE-?itinerary\b/i,
         /\bBoarding\s+(?:Pass|Time)\b/i,
-        /\b(?:AK|FD|QZ|D7|XJ|Z2|VJ|VZ|TG|SQ|TR|BR|CI|MU|VN|CX|HX|UO|8M|UB)\s*\d{2,4}\b/i,
+        /\b(?:AK|FD|QZ|D7|XJ|Z2|VJ|VZ|TG|SQ|TR|BR|CA|CI|MU|VN|CX|HX|UO|8M|UB)\s*\d{2,4}\b/i,
         /\bInternational\s+Airport\b/i,
         /\bTicket\s+number\b/i,
     ].filter(rx => rx.test(text)).length;

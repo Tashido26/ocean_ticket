@@ -18,6 +18,9 @@ import {
     generateHongKongAirlinesPdfDoc,
     renderHkExpressTicketHtml,
     generateHkExpressPdfDoc,
+    renderAirChinaTicketHtml,
+    generateAirChinaPdfDoc,
+    parseAirChinaBaggageDetails,
     getNewAirlineLogoDataUrl
 } from './new-airlines-converter.js';
 
@@ -38,6 +41,9 @@ export {
     generateHongKongAirlinesPdfDoc,
     renderHkExpressTicketHtml,
     generateHkExpressPdfDoc,
+    renderAirChinaTicketHtml,
+    generateAirChinaPdfDoc,
+    parseAirChinaBaggageDetails,
     getNewAirlineLogoDataUrl
 };
 /**
@@ -58,7 +64,7 @@ let cachedScootLogoDataUrl = null;
  * Preload and cache Airline logo as data URL for jsPDF and HTML preview
  */
 export async function getAirlineLogoDataUrl(airline = 'AirAsia') {
-    if (/China Eastern/i.test(airline || '') || /Vietnam/i.test(airline || '') || /Cathay/i.test(airline || '') || /Hong Kong Airlines/i.test(airline || '') || /HK Express/i.test(airline || '')) {
+    if (/Air China/i.test(airline || '') || /China Eastern/i.test(airline || '') || /Vietnam/i.test(airline || '') || /Cathay/i.test(airline || '') || /Hong Kong Airlines/i.test(airline || '') || /HK Express/i.test(airline || '')) {
         return getNewAirlineLogoDataUrl(airline);
     }
     const isScoot = (airline === 'Scoot') || /scoot|flyscoot|\bTR\b/i.test(airline || '');
@@ -267,6 +273,13 @@ const AIRPORT_CODE_MAP = {
     'daxing': 'PKX',
     'shenzhen': 'SZX',
     'chengdu': 'CTU',
+    'tianfu': 'TFU',
+    'hongqiao': 'SHA',
+    'xiamen': 'XMN',
+    'hangzhou': 'HGH',
+    'wuhan': 'WUH',
+    'xian': 'XIY',
+    "xi'an": 'XIY',
     'chongqing': 'CKG',
     'kunming': 'KMG',
     'phnom penh': 'PNH',
@@ -847,8 +860,9 @@ export function formatRouteCompact(routeStr, depAirport = '', arrAirport = '') {
 export function parseItineraryText(rawText) {
     const clean = rawText.replace(/\u2236/g, ':');
 
-    // 0. Airline Auto-Detection (All 12 supported airlines)
+    // 0. Airline Auto-Detection (All 13 supported airlines)
     let airline = 'AirAsia';
+    const isAirChina = /(?:air\s*china|\bCA\s*\d{2,4}\b|\b999-\d{10}\b)/i.test(clean);
     const isChinaAirlines = /(?:china\s*airlines|\bCI\s*\d{2,4}\b)/i.test(clean);
     const isChinaEastern = /(?:china\s*eastern|\bMU\s*\d{2,4}\b)/i.test(clean);
     const isVietnamAirlines = /(?:vietnam\s*airlines|\bVN\s*\d{2,4}\b)/i.test(clean);
@@ -862,7 +876,9 @@ export function parseItineraryText(rawText) {
     const isVietJet = /(?:vietjet|viet\s*jet|\bVJ\s*\d{3,4}\b|\bVZ\s*\d{3,4}\b)/i.test(clean);
     const isAirAsia = /(?:airasia|air\s*asia|\b(?:AK|FD|QZ|D7|XJ|Z2)\s*\d{3,4}\b)/i.test(clean);
 
-    if (isChinaAirlines) {
+    if (isAirChina) {
+        airline = 'Air China';
+    } else if (isChinaAirlines) {
         airline = 'China Airlines';
     } else if (isChinaEastern) {
         airline = 'China Eastern';
@@ -1521,7 +1537,9 @@ export function parseItineraryText(rawText) {
     }
 
     let carryOnWeight = '7kg';
-    const weightInDoc = clean.match(/(?:carry-on|cabin|personal\s*item[\s\S]{0,60}carry-on)[\s\S]{0,80}?(?:cannot\s*exceed|max|up\s*to|limit|weight\s*not\s*exceeding|[:：])\s*(\d+)\s*kg/i) ||
+    const carryLineWeight = carryOnBaggage ? carryOnBaggage.match(/(\d+)\s*kg/i) : null;
+    const weightInDoc = carryLineWeight ||
+                        clean.match(/(?:carry-on|cabin|personal\s*item[\s\S]{0,60}carry-on)[\s\S]{0,80}?(?:cannot\s*exceed|max|up\s*to|limit|weight\s*not\s*exceeding|[:：])\s*(\d+)\s*kg/i) ||
                         clean.match(/(?:total\s*weight[\s\S]{0,60}cannot\s*exceed|cannot\s*exceed|total\s*weight\s*not\s*exceeding)\s*(\d+)\s*kg/i) ||
                         clean.match(/Carry-on\s*[:：]?\s*(\d+)\s*kg/i) ||
                         clean.match(/(\d+)\s*kg\s*(?:carry-on|cabin|hand)/i);
@@ -1589,13 +1607,16 @@ export function parseItineraryText(rawText) {
                 const headline = pieceAndWeightMatch ? pieceAndWeightMatch[1].trim() : `${weightMatch[1]} kg per person`;
                 const dimMatch = targetText.match(/\(([0-9\s*xX]+cm)\)/i) ||
                                  targetText.match(/(?:cannot\s*exceed|max)[\s\S]*?([0-9\s*xX]{7,}cm)/i);
-                let dimStr = '119 x 119 x 81 cm';
-                if (dimMatch) {
-                    dimStr = dimMatch[1].replace(/\s+/g, ' ').replace(/[xX]/g, ' x ').trim();
-                }
                 const totalMatch = targetText.match(/cannot\s*exceed\s*(\d+\s*cm)/i);
-                const totalStr = totalMatch ? ` (total ${totalMatch[1]})` : '';
-                checkedBaggage = `${headline}\nEach piece max ${dimStr}${totalStr}`;
+                if (dimMatch) {
+                    const dimStr = dimMatch[1].replace(/\s+/g, ' ').replace(/[xX]/g, ' x ').trim();
+                    const totalStr = totalMatch ? ` (total ${totalMatch[1]})` : '';
+                    checkedBaggage = `${headline}\nEach piece max ${dimStr}${totalStr}`;
+                } else if (totalMatch) {
+                    checkedBaggage = `${headline}\nDimensions (L + W + H) max ${totalMatch[1].replace(/\s+/g, ' ').trim()} per piece`;
+                } else {
+                    checkedBaggage = `${headline}\nEach piece max 119 x 119 x 81 cm`;
+                }
             } else if (clean.includes('Baggage Allowance') || checkedSectionText) {
                 checkedBaggage = 'No free baggage allowance\nOptional checked baggage can be purchased separately';
             } else {
@@ -1649,6 +1670,7 @@ export function parseItineraryText(rawText) {
         aircraft: primaryFlight.aircraft || 'Boeing 777-300ER',
         checkedBaggage,
         carryOnBaggage,
+        carryOnWeight,
         personalItem
     };
 }
@@ -3812,6 +3834,7 @@ export async function generateScootPdfDoc(data) {
 export function resolveAirline(data) {
     const explicit = (data?.airline || '').trim();
     if (explicit) {
+        if (/Air China/i.test(explicit)) return 'Air China';
         if (/China Eastern/i.test(explicit)) return 'China Eastern';
         if (/Vietnam Airlines/i.test(explicit)) return 'Vietnam Airlines';
         if (/Cathay Pacific/i.test(explicit)) return 'Cathay Pacific';
@@ -3828,6 +3851,7 @@ export function resolveAirline(data) {
 
     // Auto-detection fallback ONLY when data.airline is not explicitly specified
     const sample = `${data?.airlineName || ''} ${data?.flightNo || ''} ${data?.flights?.[0]?.airlineName || ''} ${data?.flights?.[0]?.flightNo || ''}`;
+    if (/air\s*china|\bCA\s*\d/i.test(sample)) return 'Air China';
     if (/china\s*eastern|\bMU\s*\d/i.test(sample)) return 'China Eastern';
     if (/vietnam\s*air(?:lines)?|\bVN\s*\d/i.test(sample)) return 'Vietnam Airlines';
     if (/cathay(?:\s*pacific)?|\bCX\s*\d/i.test(sample)) return 'Cathay Pacific';
@@ -3849,6 +3873,7 @@ export function resolveAirline(data) {
 export async function generateAirAsiaPdfDoc(data) {
     await loadDocumentLibraries('pdf');
     const airline = resolveAirline(data);
+    if (airline === 'Air China') return generateAirChinaPdfDoc(data);
     if (airline === 'China Eastern') return generateChinaEasternPdfDoc(data);
     if (airline === 'Vietnam Airlines') return generateVietnamAirlinesPdfDoc(data);
     if (airline === 'Cathay Pacific') return generateCathayPacificPdfDoc(data);
@@ -4512,6 +4537,7 @@ export function buildTicketDownloadFilename(data, ext = 'pdf') {
     const rawPax = (data?.passengerName || (data?.passengers && data?.passengers[0]?.name) || 'RECEIPT').replace(/[^a-zA-Z0-9]/g, '_');
     const airline = resolveAirline(data);
 
+    if (airline === 'Air China') return `AirChina_ETicket_${pnr}_${rawPax}.${cleanExt}`;
     if (airline === 'China Eastern') return `ChinaEastern_ETicket_${pnr}_${rawPax}.${cleanExt}`;
     if (airline === 'Vietnam Airlines') return `VietnamAirlines_ETicket_${pnr}_${rawPax}.${cleanExt}`;
     if (airline === 'Cathay Pacific') return `CathayPacific_ETicket_${pnr}_${rawPax}.${cleanExt}`;
@@ -5356,6 +5382,7 @@ export function renderScootTicketHtml(data) {
  */
 export function renderAirAsiaTicketHtml(data) {
     const airline = resolveAirline(data);
+    if (airline === 'Air China') return renderAirChinaTicketHtml(data);
     if (airline === 'China Eastern') return renderChinaEasternTicketHtml(data);
     if (airline === 'Vietnam Airlines') return renderVietnamAirlinesTicketHtml(data);
     if (airline === 'Cathay Pacific') return renderCathayPacificTicketHtml(data);
@@ -5700,6 +5727,7 @@ const SUPPORTED_ETICKET_AIRLINES = [
     'Singapore Airlines',
     'EVA Air',
     'Scoot',
+    'Air China',
     'China Airlines',
     'China Eastern',
     'Vietnam Airlines',
@@ -5712,6 +5740,7 @@ function normalizeGeminiAirline(rawAirline, flights = []) {
     const firstFlight = flights[0] || {};
     const combined = `${rawAirline || ''} ${firstFlight.airlineName || ''} ${firstFlight.flightNo || ''}`.trim();
     if (SUPPORTED_ETICKET_AIRLINES.includes(rawAirline)) return rawAirline;
+    if (/air\s*china|\bCA\s*\d/i.test(combined)) return 'Air China';
     if (/china\s*airlines|\bCI\s*\d/i.test(combined)) return 'China Airlines';
     if (/china\s*eastern|\bMU\s*\d/i.test(combined)) return 'China Eastern';
     if (/vietnam\s*airlines|\bVN\s*\d/i.test(combined)) return 'Vietnam Airlines';
@@ -5750,7 +5779,7 @@ export function detectWrongDocTypeForEticket(rawText) {
         /\bBaggage\s+allowance\b/i,
         /\bE-?itinerary\b/i,
         /\bBoarding\b/i,
-        /\b(?:AK|FD|QZ|D7|XJ|Z2|VJ|VZ|TG|SQ|TR|BR|CI|MU|VN|CX|HX|UO|8M|UB)\s*\d{2,4}\b/i,
+        /\b(?:AK|FD|QZ|D7|XJ|Z2|VJ|VZ|TG|SQ|TR|BR|CA|CI|MU|VN|CX|HX|UO|8M|UB)\s*\d{2,4}\b/i,
         /\bInternational\s+Airport\b/i,
     ].filter(rx => rx.test(text)).length;
 

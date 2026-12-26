@@ -6,6 +6,20 @@
 
 export const AIRPORT_NAME_MAP = {
     RGN: 'YANGON INTL',
+    PEK: 'BEIJING CAPITAL INTL',
+    PKX: 'BEIJING DAXING INTL',
+    PVG: 'SHANGHAI PUDONG INTL',
+    SHA: 'SHANGHAI HONGQIAO INTL',
+    CAN: 'GUANGZHOU BAIYUN INTL',
+    CTU: 'CHENGDU SHUANGLIU INTL',
+    TFU: 'CHENGDU TIANFU INTL',
+    KMG: 'KUNMING CHANGSHUI INTL',
+    SZX: 'SHENZHEN BAOAN INTL',
+    CKG: 'CHONGQING JIANGBEI INTL',
+    XMN: 'XIAMEN GAOQI INTL',
+    HGH: 'HANGZHOU XIAOSHAN INTL',
+    XIY: 'XIAN XIANYANG INTL',
+    WUH: 'WUHAN TIANHE INTL',
     TPE: 'TAIPEI TAIWAN TAOYUAN INTL',
     BKK: 'BANGKOK SUVARNABHUMI INTL',
     DMK: 'BANGKOK DON MUEANG INTL',
@@ -112,7 +126,8 @@ export function generateTicketNumber(airline = 'China Airlines') {
     const max = 2999999999;
     const serial = Math.floor(min + Math.random() * (max - min));
     let prefix = '297';
-    if (/China Eastern/i.test(airline)) prefix = '781';
+    if (/Air China/i.test(airline)) prefix = '999';
+    else if (/China Eastern/i.test(airline)) prefix = '781';
     else if (/Vietnam/i.test(airline)) prefix = '738';
     else if (/Cathay/i.test(airline)) prefix = '160';
     else if (/Hong Kong Airlines/i.test(airline)) prefix = '851';
@@ -263,6 +278,9 @@ export function resolveAirportName(codeOrName) {
  */
 export function detectAirlineFromText(text, flightNo = '') {
     const combined = `${flightNo} ${text}`.toUpperCase();
+    if (/\bCA\s*\d/i.test(combined) || /AIR\s*CHINA/i.test(combined) || /\b999-\d{10}\b/.test(combined)) {
+        return 'Air China';
+    }
     if (/\bMU\s*\d/i.test(combined) || /CHINA\s*EASTERN/i.test(combined)) {
         return 'China Eastern';
     }
@@ -307,6 +325,7 @@ export function detectAirlineFromText(text, flightNo = '') {
  */
 export function getAirlineCarrierName(flightNo, defaultName = 'China Airlines') {
     const fn = (flightNo || '').toUpperCase();
+    if (/^CA/i.test(fn)) return 'AIR CHINA';
     if (/^MU/i.test(fn)) return 'CHINA EASTERN AIRLINES';
     if (/^VN/i.test(fn)) return 'VIETNAM AIRLINES';
     if (/^CX/i.test(fn)) return 'CATHAY PACIFIC AIRWAYS';
@@ -357,7 +376,7 @@ export function parseItinerarySchedule(rawText, defaultYear = new Date().getFull
     }
 
     // Universal flight number regex (supports CI, AK, FD, VJ, TG, SQ, BR, TR, etc.)
-    const flightRegex = /(?:China\s*Airlines|AirAsia|VietJet|Thai\s*Airways|Singapore\s*Airlines|EVA\s*Air|Scoot)?\s*([A-Z0-9]{2}\s*\d{3,4})/gi;
+    const flightRegex = /(?:Air\s*China|China\s*Airlines|China\s*Eastern|AirAsia|VietJet|Thai\s*Airways|Singapore\s*Airlines|EVA\s*Air|Scoot)?\s*([A-Z0-9]{2}\s*\d{3,4})/gi;
     const sectorHeaderRegex = /([A-Za-z\s]+)\s*\(([A-Z]{3})\)\s*[-—=–]\s*([A-Za-z\s]+)\s*\(([A-Z]{3})\)(?:[^\n]*?\|\s*([A-Za-z]{3},\s*[A-Za-z]{3}\s*\d{1,2}))?(?:[^\n]*?Duration\s*([0-9hm\s]+))?/gi;
 
     const sectorMatches = [];

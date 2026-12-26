@@ -11,10 +11,14 @@ import {
     renderHongKongAirlinesTicketHtml,
     generateHongKongAirlinesPdfDoc,
     renderHkExpressTicketHtml,
-    generateHkExpressPdfDoc
+    generateHkExpressPdfDoc,
+    renderAirChinaTicketHtml,
+    generateAirChinaPdfDoc,
+    parseAirChinaBaggageDetails
 } from '../new-airlines-converter.js';
 
 import {
+    parseItineraryText,
     renderAirAsiaTicketHtml,
     generateAirAsiaPdfDoc,
     buildTicketDownloadFilename
@@ -277,8 +281,89 @@ test('Parser and Ticket Generator correctly handles all 5 new airlines', () => {
     assert.equal(getAirlineCarrierName('UO614'), 'HK EXPRESS');
 
     // Ticket Number generation prefixes
+    assert.match(generateTicketNumber('Air China'), /^999 \d{10}$/);
     assert.match(generateTicketNumber('China Eastern'), /^781 \d{10}$/);
     assert.match(generateTicketNumber('Vietnam Airlines'), /^738 \d{10}$/);
     assert.match(generateTicketNumber('Cathay Pacific'), /^160 \d{10}$/);
     assert.match(generateTicketNumber('Hong Kong Airlines'), /^851 \d{10}$/);
+    assert.equal(detectAirlineFromText('Air China CA905 Beijing to Yangon'), 'Air China');
+    assert.equal(getAirlineCarrierName('CA905'), 'AIR CHINA');
+});
+
+test('Air China (CA - 999): parses Trip.com schedule and renders exact PNR, Booking No., Hand Carry, and Checked Baggage states', async () => {
+    const rawTripAirChina = `
+Itinerary
+Booking Information
+Booking No. 1688904419146812
+Beijing - Yangon
+Name Class E-ticket No. Airline Booking Reference
+NAY AUNG (First
+name) KYAW (Last name)
+Economy 999-3971646401 QJRMJ0
+Flight Information
+Beijing - Yangon
+Departure 16:15, January 18, 2027, Beijing Capital International Airport T3
+Arrival 20:25, January 18, 2027, Yangon International Airport T1
+Airline Air China CA905
+Baggage Allowance
+Beijing - Yangon
+NAY AUNG KYAW (Adults)
+Personal item Please contact the airline for detailed baggage policies
+Must be placed under the seat in front of you.
+Carry-on baggage 1 piece per person, 5 kg each
+Dimensions of each piece cannot exceed 55x40x20
+cm
+1
+Checked baggage 2 pieces per person, 23 kg each
+Dimensions (length + width + height) of each piece
+cannot exceed 158 cm
+`;
+
+    const parsed = parseItineraryText(rawTripAirChina);
+    assert.equal(parsed.airline, 'Air China');
+    assert.equal(parsed.bookingNo, '1688904419146812');
+    assert.equal(parsed.pnr, 'QJRMJ0');
+    assert.equal(parsed.eTicketNo, '999-3971646401');
+    assert.equal(parsed.passengerName, 'NAY AUNG KYAW');
+    assert.equal(parsed.flightNo, 'CA905');
+    assert.equal(parsed.carryOnWeight, '5kg');
+    assert.match(parsed.carryOnBaggage, /1 piece per person, 5 kg each/i);
+    assert.match(parsed.checkedBaggage, /2 pieces per person, 23 kg each/i);
+
+    const html = renderAirAsiaTicketHtml(parsed);
+    assert.match(html, /Air China Limited/i);
+    assert.match(html, /1688904419146812/);
+    assert.match(html, /QJRMJ0/);
+    assert.match(html, /999-3971646401/);
+    assert.match(html, /NAY AUNG KYAW/);
+    assert.match(html, /CA905/);
+    assert.match(html, /Beijing Capital International Airport \(PEK\)/);
+    assert.match(html, /Yangon International Airport \(RGN\)/);
+    assert.match(html, /2 pieces per person, 23 kg each/);
+    assert.match(html, /5 kg/i);
+
+    const doc = await generateAirAsiaPdfDoc(parsed);
+    assert.ok(doc);
+    assert.match(buildTicketDownloadFilename(parsed, 'pdf'), /^AirChina_ETicket_QJRMJ0_/);
+
+    // Case B: 7kg Hand Carry + No Checked Baggage purchased
+    const noBagHtml = renderAirChinaTicketHtml({
+        ...parsed,
+        carryOnWeight: '7kg',
+        carryOnBaggage: '1 piece per person\nMax 55 x 40 x 20 cm per piece',
+        checkedBaggage: 'No free baggage allowance'
+    });
+    assert.match(noBagHtml, /NOT INCLUDED \(0 KG\)/);
+    assert.match(noBagHtml, /No free checked baggage allowance \(Not purchased\)/);
+    assert.match(noBagHtml, /1 piece per person, 7 kg/);
+
+    // Case C: 7kg Hand Carry + 20kg / 30kg Purchased Checked Baggage
+    const bag20 = parseAirChinaBaggageDetails({ checkedBaggage: '20 kg per person (Purchased)', carryOnWeight: '7kg' });
+    assert.equal(bag20.hasChecked, true);
+    assert.equal(bag20.checkedPrimaryLines[0], '20 kg per person (Purchased)');
+    assert.equal(bag20.carryHeadline, '1 piece per person, 7 kg');
+
+    const bag30 = parseAirChinaBaggageDetails({ checkedBaggage: '30 kg per person', carryOnWeight: '7kg' });
+    assert.equal(bag30.hasChecked, true);
+    assert.equal(bag30.checkedPrimaryLines[0], '30 kg per person');
 });

@@ -136,7 +136,7 @@ Return ONLY valid JSON. No markdown fences, no commentary.
 JSON schema:
 {
   "documentType": "flight_ticket | hotel_voucher | other",
-  "airline": "One of: AirAsia, VietJet Air, Thai Airways, Singapore Airlines, EVA Air, Scoot, China Airlines, China Eastern, Vietnam Airlines, Cathay Pacific, Hong Kong Airlines, HK Express (choose the exact operating/marketing airline shown; default AirAsia only if genuinely AirAsia)",
+  "airline": "One of: AirAsia, VietJet Air, Thai Airways, Singapore Airlines, EVA Air, Scoot, Air China, China Airlines, China Eastern, Vietnam Airlines, Cathay Pacific, Hong Kong Airlines, HK Express (choose the exact operating/marketing airline shown; note CA / 999- is Air China, CI / 297- is China Airlines, MU / 781- is China Eastern; default AirAsia only if genuinely AirAsia)",
   "bookingNo": "OTA Booking No. if present (e.g. 1688903717866172), else PNR",
   "pnr": "Primary 6-char Airline Booking Reference / PNR (e.g. 59IFWU)",
   "pnrs": ["ALL distinct Airline Booking References / PNRs across ALL passengers and ALL sectors, e.g. [\"ID5N8Z\", \"VD7LWP\", \"EYDGRF\"]"],
