@@ -219,7 +219,7 @@ Rules:
 - If a field is not clearly readable, return empty string.
 `;
 
-    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-flash-latest'];
+    const candidateModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
     let response = null;
     let lastError = null;
 
@@ -310,15 +310,23 @@ function safeJsonParse(text) {
 
 function validatePassportResult(input = {}) {
   const warnings = [];
+  const mrzParsed = parseMrzLine2Fallback(input.mrzLine2 || '');
 
-  const fullName = cleanFullName(input.fullName || '');
-  const passportNo = cleanPassportNo(input.passportNo || '');
-  const dateOfBirth = cleanDate(input.dateOfBirth || '');
-  const expiryDate = cleanDate(input.expiryDate || '');
-  const nationality = cleanNationality(input.nationality || '');
+  const fullName = cleanFullName(input.fullName || input.name || '');
+  const passportNo = cleanPassportNo(input.passportNo || input.passportNumber || '') || mrzParsed.passportNo;
+  const nationality = cleanNationality(input.nationality || '') || mrzParsed.nationality;
+  const dateOfBirth = cleanDate(input.dateOfBirth || input.dob || input.birthDate || '', { isBirth: true }) || mrzParsed.dob;
+  const rawIssue = cleanDate(input.issueDate || input.dateOfIssue || '', { isBirth: false });
+  let expiryDate = cleanDate(
+    input.expiryDate || input.expiry || input.dateOfExpiry || input.expirationDate || '',
+    { isBirth: false }
+  ) || mrzParsed.expiry;
+  if (!expiryDate && rawIssue) {
+    expiryDate = deriveMyanmarExpiryDate(rawIssue, nationality);
+  }
+  const issueDate = rawIssue || deriveMyanmarIssueDate(expiryDate, nationality);
   const placeOfBirth = cleanPlaceOfBirth(input.placeOfBirth || input.birthPlace || '');
-  const issueDate = cleanDate(input.issueDate || input.dateOfIssue || '') || deriveMyanmarIssueDate(expiryDate, nationality);
-  const sex = cleanSex(input.sex || '');
+  const sex = cleanSex(input.sex || '') || mrzParsed.sex;
   const title = inferTitle(sex, dateOfBirth);
 
   if (!fullName) warnings.push('Name is empty or uncertain.');
@@ -367,6 +375,43 @@ function deriveMyanmarIssueDate(expiryDDMMYYYY, nationality) {
   const imm = String(expUtc.getUTCMonth() + 1).padStart(2, '0');
   const iyyyy = expUtc.getUTCFullYear();
   return `${idd}/${imm}/${iyyyy}`;
+}
+
+function deriveMyanmarExpiryDate(issueDDMMYYYY, nationality) {
+  if (nationality !== 'MMR' || !/^\d{2}\/\d{2}\/\d{4}$/.test(issueDDMMYYYY)) return '';
+  const [dd, mm, yyyy] = issueDDMMYYYY.split('/').map(Number);
+  const issUtc = new Date(Date.UTC(yyyy, mm - 1, dd));
+  if (Number.isNaN(issUtc.getTime())) return '';
+  issUtc.setUTCFullYear(issUtc.getUTCFullYear() + 5);
+  issUtc.setUTCDate(issUtc.getUTCDate() - 1);
+  const edd = String(issUtc.getUTCDate()).padStart(2, '0');
+  const emm = String(issUtc.getUTCMonth() + 1).padStart(2, '0');
+  const eyyyy = issUtc.getUTCFullYear();
+  return `${edd}/${emm}/${eyyyy}`;
+}
+
+function parseMrzLine2Fallback(rawLine2) {
+  const result = { passportNo: '', nationality: '', dob: '', sex: '', expiry: '' };
+  if (!rawLine2 || typeof rawLine2 !== 'string') return result;
+  const line = rawLine2.toUpperCase().replace(/\s+/g, '');
+  if (line.length < 28) return result;
+
+  const toDigits = (s) => String(s || '').replace(/[OQDIILZSBG]/g, (c) => (
+    { O: '0', Q: '0', D: '0', I: '1', L: '1', Z: '2', S: '5', B: '8', G: '6' }[c] || c
+  ));
+
+  result.passportNo = cleanPassportNo(line.slice(0, 9).replace(/</g, ''));
+  result.nationality = cleanNationality(line.slice(10, 13).replace(/</g, ''));
+  const rawDob = toDigits(line.slice(13, 19));
+  if (/^\d{6}$/.test(rawDob)) {
+    result.dob = cleanDate(rawDob, { isBirth: true });
+  }
+  result.sex = cleanSex(line.slice(20, 21));
+  const rawExp = toDigits(line.slice(21, 27));
+  if (/^\d{6}$/.test(rawExp)) {
+    result.expiry = cleanDate(rawExp, { isBirth: false });
+  }
+  return result;
 }
 
 function cleanFullName(value) {
@@ -433,35 +478,71 @@ function cleanSex(value) {
   return '';
 }
 
-function cleanDate(value) {
+function cleanDate(value, { isBirth = false } = {}) {
   const text = String(value || '').trim();
   if (!text) return '';
 
-  // DD/MM/YYYY
-  const ddmmyyyy = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (ddmmyyyy) {
-    const dd = Number(ddmmyyyy[1]);
-    const mm = Number(ddmmyyyy[2]);
-    const yyyy = Number(ddmmyyyy[3]);
-    if (yyyy >= 1900 && yyyy <= 2100 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
-      return `${String(dd).padStart(2, '0')}/${String(mm).padStart(2, '0')}/${yyyy}`;
-    }
+  const buildValid = (dd, mm, yyyy) => {
+    if (yyyy < 1900 || yyyy > 2100 || mm < 1 || mm > 12 || dd < 1 || dd > 31) return '';
+    const check = new Date(Date.UTC(yyyy, mm - 1, dd));
+    if (check.getUTCFullYear() !== yyyy || check.getUTCMonth() !== mm - 1 || check.getUTCDate() !== dd) return '';
+    return `${String(dd).padStart(2, '0')}/${String(mm).padStart(2, '0')}/${yyyy}`;
+  };
+
+  const resolveTwoDigitYear = (yy) => {
+    const currentYY = new Date().getFullYear() % 100;
+    return isBirth && yy > currentYY ? 1900 + yy : 2000 + yy;
+  };
+
+  // 1) 6-digit MRZ YYMMDD
+  const mrz = text.match(/^(\d{2})(\d{2})(\d{2})$/);
+  if (mrz) {
+    const yyyy = resolveTwoDigitYear(Number(mrz[1]));
+    return buildValid(Number(mrz[3]), Number(mrz[2]), yyyy);
   }
 
-  // Named month: "25 MAR 2000" or "12 FEB 2029"
+  // 2) ISO YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD
+  const iso = text.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+  if (iso) {
+    return buildValid(Number(iso[3]), Number(iso[2]), Number(iso[1]));
+  }
+
+  // 3) Numeric DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (or 2-digit year, or MM/DD/YYYY if second > 12)
+  const numeric = text.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+  if (numeric) {
+    const p1 = Number(numeric[1]);
+    const p2 = Number(numeric[2]);
+    const yyyy = numeric[3].length === 2 ? resolveTwoDigitYear(Number(numeric[3])) : Number(numeric[3]);
+    let dd = p1;
+    let mm = p2;
+    if (p1 <= 12 && p2 > 12) {
+      mm = p1;
+      dd = p2;
+    }
+    return buildValid(dd, mm, yyyy);
+  }
+
   const namedMonths = {
     JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
     JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12
   };
-  const named = text.match(/^(\d{1,2})\s+([A-Za-z]{3,})\.?\s+(\d{4})$/);
+
+  // 4) Named month: "25 MAR 2029", "25-MAR-2029", "25/MAR/29", "25 MARCH 2029"
+  const named = text.match(/^(\d{1,2})[\s\/\-.]+([A-Za-z]{3,})\.?[\s\/\-.]+(\d{2,4})$/);
   if (named) {
     const dd = Number(named[1]);
-    const monthKey = named[2].toUpperCase().slice(0, 3);
-    const mm = namedMonths[monthKey];
-    const yyyy = Number(named[3]);
-    if (mm && yyyy >= 1900 && yyyy <= 2100 && dd >= 1 && dd <= 31) {
-      return `${String(dd).padStart(2, '0')}/${String(mm).padStart(2, '0')}/${yyyy}`;
-    }
+    const mm = namedMonths[named[2].toUpperCase().slice(0, 3)];
+    const yyyy = named[3].length === 2 ? resolveTwoDigitYear(Number(named[3])) : Number(named[3]);
+    if (mm) return buildValid(dd, mm, yyyy);
+  }
+
+  // 5) Month-first named: "MAR 25, 2029" or "May 12 2028"
+  const monthFirst = text.match(/^([A-Za-z]{3,})\.?\s+(\d{1,2}),?\s+(\d{2,4})$/);
+  if (monthFirst) {
+    const mm = namedMonths[monthFirst[1].toUpperCase().slice(0, 3)];
+    const dd = Number(monthFirst[2]);
+    const yyyy = monthFirst[3].length === 2 ? resolveTwoDigitYear(Number(monthFirst[3])) : Number(monthFirst[3]);
+    if (mm) return buildValid(dd, mm, yyyy);
   }
 
   return '';

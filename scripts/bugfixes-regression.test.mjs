@@ -874,6 +874,75 @@ test('calculateSeatPurchaseAmounts applies 60% commission cut and isFeeEntryRow 
     assert.equal(isFeeEntryRow({ name: 'AUNG AUNG' }), false);
 });
 
+test('gemini-passport-ocr parses ISO, hyphenated, named, MRZ line 2, and Myanmar 5-year expiry fallbacks, and Edit Travel Documents has no 750 KB limit', async () => {
+    const { readFileSync } = await import('node:fs');
+    const vm = await import('node:vm');
+
+    const ocrFnSrc = readFileSync(new URL('../netlify/functions/gemini-passport-ocr.js', import.meta.url), 'utf8');
+    const searchSrc = readFileSync(new URL('../search.js', import.meta.url), 'utf8');
+    const passportSrc = readFileSync(new URL('../passport.js', import.meta.url), 'utf8');
+
+    // 1. Ensure 750 KB restriction is completely removed from search.js and uploadPassportPhoto is used
+    assert.doesNotMatch(searchSrc, /750\s*\*\s*1024/);
+    assert.doesNotMatch(searchSrc, /Max 750 KB/);
+    assert.match(searchSrc, /uploadPassportPhoto\(file/);
+    assert.match(passportSrc, /20\s*\*\s*1024\s*\*\s*1024/);
+
+    // 2. Test validatePassportResult inside gemini-passport-ocr.js across date formats & MRZ/issueDate fallbacks
+    const sandbox = {
+        require: () => ({ GoogleGenAI: class {} }),
+        process: { env: {} },
+        exports: {},
+        console
+    };
+    vm.runInNewContext(ocrFnSrc + '\n;globalThis._validate = validatePassportResult;', sandbox);
+
+    // ISO expiryDate ("2028-11-03")
+    const isoRes = sandbox._validate({
+        fullName: 'THAN THAN SINT',
+        passportNo: 'MJ765341',
+        dateOfBirth: '13/05/1983',
+        expiryDate: '2028-11-03',
+        nationality: 'MMR',
+        sex: 'F'
+    });
+    assert.equal(isoRes.expiry, '03/11/2028');
+
+    // Hyphenated named expiryDate ("22-MAY-2029")
+    const namedRes = sandbox._validate({
+        fullName: 'THAN THAN SINT',
+        passportNo: 'MJ765341',
+        dateOfBirth: '13-MAY-1983',
+        expiryDate: '22-MAY-2029',
+        nationality: 'MMR',
+        sex: 'F'
+    });
+    assert.equal(namedRes.dob, '13/05/1983');
+    assert.equal(namedRes.expiry, '22/05/2029');
+
+    // Missing visual expiryDate -> extracted from mrzLine2 (chars 21..27 = 290814 -> 14/08/2029)
+    const mrzRes = sandbox._validate({
+        fullName: 'THAN THAN SINT',
+        passportNo: 'MJ765341',
+        dateOfBirth: '13/05/1983',
+        expiryDate: '',
+        nationality: 'MMR',
+        mrzLine2: 'MJ765341<4MMR8305135F2908146<<<<<<<<<<<<<<02'
+    });
+    assert.equal(mrzRes.expiry, '14/08/2029');
+
+    // Missing visual expiryDate & no MRZ -> derived from issueDate for Myanmar 5-year passport
+    const derivedRes = sandbox._validate({
+        fullName: 'THAN THAN SINT',
+        passportNo: 'MJ765341',
+        dateOfBirth: '13/05/1983',
+        issueDate: '15/08/2024',
+        expiryDate: '',
+        nationality: 'MMR'
+    });
+    assert.equal(derivedRes.expiry, '14/08/2029');
+});
+
 
 
 

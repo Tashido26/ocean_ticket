@@ -15,7 +15,7 @@ import {
 
 const MAX_WIDTH = 1600;
 const JPEG_QUALITY = 0.85;
-const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB (auto-compressed via canvas before upload)
 
 /**
  * Compress an image File using a canvas. Returns a JPEG Blob.

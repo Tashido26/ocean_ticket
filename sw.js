@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ocean-travel-e14b7d4c';
+const CACHE_NAME = 'ocean-travel-6508be23';
 const CORE_ASSETS = [
     './',
     './index.html',
@@ -16,13 +16,13 @@ const CORE_ASSETS = [
     './utils.js?v=9b70d255',
     './state.js?v=7bc2f9f5',
     './db.js?v=584fb002',
-    './ui.js?v=81a79fde',
+    './ui.js?v=a85223c9',
     './tickets.js?v=c2b38ab0',
     './booking.js?v=86547b27',
     './settlement.js?v=4fbf24a9',
     './clients.js?v=a4978925',
     './reports.js?v=a96e72e7',
-    './search.js?v=41b4fbb8',
+    './search.js?v=630b528a',
     './manage.js?v=5044b7c5',
     './history.js?v=e6df389c',
     './hotel.js?v=5036b396',
@@ -32,7 +32,7 @@ const CORE_ASSETS = [
     './invoice-selection.mjs?v=abab0ccc',
     './documents.js?v=cfee9d8d',
     './config.js?v=b2d536e8',
-    './passport.js?v=fdb568f2',
+    './passport.js?v=4d2797fc',
     './passport-ocr.js?v=a2735b46',
     './passport-parser.mjs?v=318d5b2e',
     './china-airlines-converter.js?v=80f8de58',

@@ -6,14 +6,14 @@
 
 import { state } from './state.js';
 import { parseSheetDate, formatDateForSheet, formatDateToDDMMYYYY, formatDateToDMMMY, attachDateAutoFormat, isPlaceholderDate, debounce, showToast, isTicketPaid, renderAirlineName, formatSafeAccountLink } from './utils.js';
-import { showView, openModal, closeModal, scanPassportWithGemini } from './ui.js';
+import { showView, openModal, closeModal, scanPassportWithGemini, normalizePassportDateForInput } from './ui.js';
 import { ocrPassport } from './passport-ocr.js';
-import { batchUpdateTickets, updateTicket } from './db.js';
-import { sellTicketForClient, bookForClient, reserveHotelForClient, applyVisaForClient, findClientRecord } from './clients.js';
+import { batchUpdateTickets, updateTicket, updateVisaApplication } from './db.js';
+import { sellTicketForClient, bookForClient, reserveHotelForClient, applyVisaForClient, findClientRecord, buildClientList } from './clients.js';
 import { formatVisaRef, computeVisaProfit, computeChecklistSummary, VISA_STATUS_META, showVisaDetailsAction, editVisaApplication } from './visa.js';
 import { showDetails } from './tickets.js';
 import { findTicketForManage } from './manage.js';
-import { openPhotoLightbox, downloadPassportPhoto } from './passport.js';
+import { openPhotoLightbox, downloadPassportPhoto, uploadPassportPhoto, deletePassportPhoto, compressImage } from './passport.js';
 
 const RECENT_SEARCH_KEY = 'oceanRecentSearches';
 const RESULT_LIMIT = 120;
@@ -2519,9 +2519,38 @@ function wireDetailActions(detail, client, tickets, visas = []) {
     searchInput?.addEventListener('input', debounce(filterRows, 120));
 }
 
+function deriveExpiryFromMyanmarIssueDate(issueDmy, nationality = 'MMR') {
+    if (String(nationality || 'MMR').toUpperCase() !== 'MMR') return '';
+    const m = String(issueDmy || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!m) return '';
+    const [, dd, mm, yyyy] = m.map(Number);
+    const dt = new Date(Date.UTC(yyyy, mm - 1, dd));
+    if (Number.isNaN(dt.getTime())) return '';
+    dt.setUTCFullYear(dt.getUTCFullYear() + 5);
+    dt.setUTCDate(dt.getUTCDate() - 1);
+    return `${String(dt.getUTCDate()).padStart(2, '0')}/${String(dt.getUTCMonth() + 1).padStart(2, '0')}/${dt.getUTCFullYear()}`;
+}
+
+async function compressFileToSafeDataUrl(file) {
+    const blob = await compressImage(file);
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not encode compressed passport image.'));
+        reader.readAsDataURL(blob);
+    });
+}
+
 function openTravelDocumentEditModal(client) {
     const nrcNo = getClientNrc(client);
     const passportNo = getClientPassportNo(client);
+    const initialExpiry = isPlaceholderDate(client.passport_expiry)
+        ? ''
+        : (normalizePassportDateForInput(client.passport_expiry, { isBirth: false }) || formatDateToDDMMYYYY(parseSheetDate(client.passport_expiry)) || '');
+    const initialDob = isPlaceholderDate(client.dob)
+        ? ''
+        : (normalizePassportDateForInput(client.dob, { isBirth: true }) || formatDateToDDMMYYYY(parseSheetDate(client.dob)) || '');
+
     openModal(`
         <div class="modal-header">
             <h3><i class="fa-solid fa-passport"></i> Edit Travel Documents</h3>
@@ -2543,7 +2572,7 @@ function openTravelDocumentEditModal(client) {
                     </div>
                     <div class="form-group">
                         <label>Passport Expiry</label>
-                        <input type="text" id="editDocExpiry" value="${escapeHtml(isPlaceholderDate(client.passport_expiry) ? '' : formatDateToDDMMYYYY(parseSheetDate(client.passport_expiry)) || '')}" placeholder="DD/MM/YYYY" autocomplete="off">
+                        <input type="text" id="editDocExpiry" value="${escapeHtml(initialExpiry)}" placeholder="DD/MM/YYYY" autocomplete="off">
                     </div>
                     <div class="form-group">
                         <label>Nationality</label>
@@ -2551,7 +2580,7 @@ function openTravelDocumentEditModal(client) {
                     </div>
                     <div class="form-group">
                         <label>Date of Birth</label>
-                        <input type="text" id="editDocDob" value="${escapeHtml(isPlaceholderDate(client.dob) ? '' : formatDateToDDMMYYYY(parseSheetDate(client.dob)) || '')}" placeholder="DD/MM/YYYY" autocomplete="off">
+                        <input type="text" id="editDocDob" value="${escapeHtml(initialDob)}" placeholder="DD/MM/YYYY" autocomplete="off">
                     </div>
                     <div class="form-group full-width">
                         <label>Passport Photo</label>
@@ -2562,14 +2591,31 @@ function openTravelDocumentEditModal(client) {
                 <p class="settle-muted">Updates are saved to this client's non-fee ticket records so future client detail views show the corrected documents.</p>
                 <div class="form-actions" style="margin-top:1rem">
                     <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
-                    <button type="submit" class="btn btn-primary"><i class="fa-solid fa-check"></i> Save Documents</button>
+                    <button type="submit" class="btn btn-primary" id="editDocSaveBtn"><i class="fa-solid fa-check"></i> Save Documents</button>
                 </div>
             </form>
         </div>
     `, 'large-modal');
 
-    document.querySelectorAll('[data-close-modal]').forEach(btn => btn.addEventListener('click', closeModal));
-    document.getElementById('clientDocsForm')?.addEventListener('submit', (e) => saveTravelDocuments(e, client));
+    const uploadState = {
+        file: null,
+        promise: null,
+        url: client.passport_photo_url || '',
+        path: client.passport_photo_path || '',
+        previousPath: client.passport_photo_path || '',
+        newlyUploadedPaths: []
+    };
+
+    document.querySelectorAll('[data-close-modal]').forEach(btn => btn.addEventListener('click', () => {
+        // Clean up any unsaved Storage uploads if user cancels
+        uploadState.newlyUploadedPaths.forEach(p => {
+            if (p && p !== uploadState.previousPath) deletePassportPhoto(p).catch(() => {});
+        });
+        closeModal();
+    }));
+
+    const formEl = document.getElementById('clientDocsForm');
+    formEl?.addEventListener('submit', (e) => saveTravelDocuments(e, client, uploadState));
 
     attachDateAutoFormat(document.getElementById('editDocExpiry'));
     attachDateAutoFormat(document.getElementById('editDocDob'));
@@ -2577,92 +2623,148 @@ function openTravelDocumentEditModal(client) {
     const photoInput = document.getElementById('editDocPhotoFile');
     const ocrStatus = document.getElementById('editDocOcrStatus');
 
+    const extractNormalizedExpiry = (res) => {
+        if (!res) return '';
+        const rawExp = res.expiry || res.expiryDate || res.expirationDate || res.dateOfExpiry || res.date_of_expiry || res.passport_expiry || '';
+        const normExp = normalizePassportDateForInput(rawExp, { isBirth: false });
+        if (normExp && !isPlaceholderDate(normExp)) return normExp;
+        const rawIssue = res.issueDate || res.dateOfIssue || res.passport_issue_date || '';
+        const normIssue = normalizePassportDateForInput(rawIssue, { isBirth: false });
+        const nat = res.nationality || document.getElementById('editDocNationality')?.value || 'MMR';
+        return normIssue ? deriveExpiryFromMyanmarIssueDate(normIssue, nat) : '';
+    };
+
+    const extractNormalizedDob = (res) => {
+        if (!res) return '';
+        const rawDob = res.dob || res.dateOfBirth || res.birthDate || '';
+        const normDob = normalizePassportDateForInput(rawDob, { isBirth: true });
+        return (normDob && !isPlaceholderDate(normDob)) ? normDob : '';
+    };
+
     photoInput?.addEventListener('change', async (e) => {
         const file = e.target.files?.[0];
         if (!file || !file.type.startsWith('image/')) return;
 
-        ocrStatus.textContent = 'Scanning passport with Gemini...';
+        uploadState.file = file;
+        ocrStatus.textContent = 'Uploading & scanning passport with Gemini...';
         ocrStatus.className = 'pz-ocr-status is-scanning';
 
+        // 1) Start compressed Firebase Storage upload immediately in parallel (no 750 KB cap!)
+        const currentPassportVal = document.getElementById('editDocPassport')?.value || passportNo || 'unknown';
+        uploadState.promise = uploadPassportPhoto(file, { passportNo: currentPassportVal })
+            .then((uploaded) => {
+                uploadState.url = uploaded.url;
+                uploadState.path = uploaded.path;
+                uploadState.newlyUploadedPaths.push(uploaded.path);
+                return uploaded;
+            })
+            .catch(async (storageErr) => {
+                console.warn('[Edit Travel Documents] Storage upload failed, falling back to compressed image:', storageErr);
+                const fallbackDataUrl = await compressFileToSafeDataUrl(file);
+                uploadState.url = fallbackDataUrl;
+                uploadState.path = '';
+                return { url: fallbackDataUrl, path: '' };
+            });
+
+        // 2) Run Gemini OCR first, and if expiry (or key fields) is missing, automatically run MRZ/Visual fallback
         let ocrResult = null;
         try {
             ocrResult = await scanPassportWithGemini(file);
         } catch (err) {
             console.warn('[Gemini OCR failed]', err);
-            ocrStatus.textContent = 'Falling back to Tesseract...';
+        }
+
+        const geminiExpiry = extractNormalizedExpiry(ocrResult);
+        const geminiPassport = ocrResult?.passportNo || ocrResult?.passportNumber || '';
+        const geminiDob = extractNormalizedDob(ocrResult);
+
+        if (!ocrResult || !geminiExpiry || !geminiPassport || !geminiDob) {
+            ocrStatus.textContent = ocrResult
+                ? 'Reading passport expiry from MRZ...'
+                : 'Falling back to MRZ / Tesseract OCR...';
+            ocrStatus.className = 'pz-ocr-status is-scanning';
             try {
-                ocrResult = await ocrPassport(file, (msg) => {
-                    ocrStatus.textContent = msg;
-                    ocrStatus.className = 'pz-ocr-status is-scanning';
-                });
+                const fallbackRes = await ocrPassport(file, (msg) => {
+                    if (!ocrResult && msg) {
+                        ocrStatus.textContent = msg;
+                        ocrStatus.className = 'pz-ocr-status is-scanning';
+                    }
+                }, { includeVisualFields: true });
+
+                if (fallbackRes) {
+                    if (!ocrResult) {
+                        ocrResult = fallbackRes;
+                    } else {
+                        ocrResult = {
+                            ...fallbackRes,
+                            ...ocrResult,
+                            fullName: ocrResult.fullName || ocrResult.name || fallbackRes.fullName || '',
+                            passportNumber: geminiPassport || fallbackRes.passportNo || fallbackRes.passportNumber || '',
+                            dateOfBirth: geminiDob || fallbackRes.dob || fallbackRes.dateOfBirth || '',
+                            expiryDate: geminiExpiry || fallbackRes.expiry || fallbackRes.expiryDate || '',
+                            issueDate: ocrResult.issueDate || fallbackRes.issueDate || '',
+                            nationality: ocrResult.nationality || fallbackRes.nationality || ''
+                        };
+                    }
+                }
             } catch (fallbackErr) {
                 console.error('[Tesseract OCR failed]', fallbackErr);
             }
         }
 
         if (ocrResult) {
-            const fullName = ocrResult.fullName || ocrResult.name || '';
-            const passportNo = ocrResult.passportNo || ocrResult.passportNumber || '';
-            const dob = ocrResult.dob || ocrResult.dateOfBirth || '';
-            const expiry = ocrResult.expiry || ocrResult.expiryDate || '';
-            const nationality = ocrResult.nationality || '';
+            const fullName = String(ocrResult.fullName || ocrResult.name || '').trim().toUpperCase();
+            const scannedPassportNo = String(ocrResult.passportNo || ocrResult.passportNumber || '').trim().toUpperCase();
+            const dob = extractNormalizedDob(ocrResult);
+            const expiry = extractNormalizedExpiry(ocrResult);
+            const nationality = String(ocrResult.nationality || '').trim().toUpperCase();
 
             if (fullName) {
                 const nameInput = document.getElementById('editDocName');
                 if (nameInput) nameInput.value = fullName;
             }
-            if (passportNo) {
-                document.getElementById('editDocPassport').value = passportNo;
+            if (scannedPassportNo) {
+                document.getElementById('editDocPassport').value = scannedPassportNo;
             }
             if (nationality) {
                 document.getElementById('editDocNationality').value = nationality;
             }
-            if (expiry && !isPlaceholderDate(expiry)) {
+            if (expiry) {
                 document.getElementById('editDocExpiry').value = expiry;
             }
-            if (dob && !isPlaceholderDate(dob)) {
+            if (dob) {
                 document.getElementById('editDocDob').value = dob;
             }
 
-            ocrStatus.textContent = 'Passport data extracted';
-            ocrStatus.className = 'pz-ocr-status is-success';
-            showToast('Passport scanned and fields filled.', 'success');
+            if (expiry) {
+                ocrStatus.textContent = '✓ Passport data & expiry extracted';
+                ocrStatus.className = 'pz-ocr-status is-success';
+                showToast('Passport scanned and fields filled.', 'success');
+            } else {
+                ocrStatus.textContent = 'Passport scanned (please verify expiry date)';
+                ocrStatus.className = 'pz-ocr-status is-warn';
+                showToast('Passport scanned — please check expiry date.', 'info');
+            }
         } else {
-            ocrStatus.textContent = 'Could not extract passport data';
+            ocrStatus.textContent = 'Could not extract passport data — you can still enter manually & save';
             ocrStatus.className = 'pz-ocr-status is-warn';
         }
     });
 }
 
-async function saveTravelDocuments(e, client) {
+async function saveTravelDocuments(e, client, uploadState = null) {
     e.preventDefault();
+    const saveBtn = document.getElementById('editDocSaveBtn');
     const name = document.getElementById('editDocName')?.value.trim().toUpperCase() || '';
     const nrcNo = document.getElementById('editDocNrc')?.value.trim().toUpperCase() || '';
     const passportNo = document.getElementById('editDocPassport')?.value.trim().toUpperCase() || '';
-    const passportExpiry = document.getElementById('editDocExpiry')?.value.trim() || '';
+    const rawExpiry = document.getElementById('editDocExpiry')?.value.trim() || '';
+    const passportExpiry = normalizePassportDateForInput(rawExpiry, { isBirth: false }) || rawExpiry;
     const nationality = document.getElementById('editDocNationality')?.value.trim().toUpperCase() || 'MMR';
-    const dob = document.getElementById('editDocDob')?.value.trim() || '';
+    const rawDob = document.getElementById('editDocDob')?.value.trim() || '';
+    const dob = normalizePassportDateForInput(rawDob, { isBirth: true }) || rawDob;
     const fileInput = document.getElementById('editDocPhotoFile');
-    const file = fileInput?.files?.[0] || null;
-    let passportPhotoUrl = client.passport_photo_url || '';
-
-    if (file) {
-        if (file.size > 750 * 1024) {
-            showToast('Photo is too large. Max 750 KB.', 'error');
-            return;
-        }
-        try {
-            passportPhotoUrl = await new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
-                reader.onerror = () => reject(new Error('Could not read photo file.'));
-                reader.readAsDataURL(file);
-            });
-        } catch (err) {
-            showToast(err.message, 'error');
-            return;
-        }
-    }
+    const file = uploadState?.file || fileInput?.files?.[0] || null;
 
     if (nrcNo && !looksLikeNrc(nrcNo)) {
         showToast('NRC format should look like 12/MAGATA(N)000000.', 'error');
@@ -2674,36 +2776,107 @@ async function saveTravelDocuments(e, client) {
     }
 
     const targetTickets = state.allTickets.filter(t => clientKeyFromTicket(t) === client.client_key && !isFeeEntry(t) && t.id);
-    if (!targetTickets.length) {
-        showToast('No editable ticket records found for this client.', 'error');
+    const matchingVisas = getClientVisaApplications(client).filter(v => v && v.id);
+
+    if (!targetTickets.length && !matchingVisas.length) {
+        showToast('No editable records found for this client.', 'error');
         return;
     }
 
-    const data = {
-        name: name || client.name || '',
-        nrc_no: nrcNo,
-        passport_no: passportNo,
-        passport_expiry: passportExpiry,
-        passport_photo_url: passportPhotoUrl,
-        passport_photo_path: '',
-        nationality,
-        dob,
-        id_no: nrcNo || passportNo,
-        document_type: passportNo ? 'Passport' : 'NRC'
-    };
+    const origBtnHtml = saveBtn?.innerHTML || '';
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
+    }
+
+    let passportPhotoUrl = uploadState?.url || client.passport_photo_url || '';
+    let passportPhotoPath = uploadState?.path ?? (client.passport_photo_path || '');
 
     try {
-        await batchUpdateTickets(targetTickets.map(t => ({ id: t.id, data })));
-        targetTickets.forEach(t => Object.assign(t, data));
-        const freshClient = Object.assign(client, data);
-        freshClient.nrc_no = nrcNo;
-        freshClient.passport_no = passportNo;
+        if (file) {
+            if (uploadState?.promise) {
+                const uploaded = await uploadState.promise;
+                passportPhotoUrl = uploaded.url;
+                passportPhotoPath = uploaded.path || '';
+            } else {
+                try {
+                    const uploaded = await uploadPassportPhoto(file, { passportNo: passportNo || 'unknown' });
+                    passportPhotoUrl = uploaded.url;
+                    passportPhotoPath = uploaded.path || '';
+                } catch (storageErr) {
+                    console.warn('[Save Travel Documents] Storage upload failed, compressing image:', storageErr);
+                    passportPhotoUrl = await compressFileToSafeDataUrl(file);
+                    passportPhotoPath = '';
+                }
+            }
+        }
+
+        const data = {
+            name: name || client.name || '',
+            nrc_no: nrcNo,
+            passport_no: passportNo,
+            passport_expiry: passportExpiry,
+            passport_photo_url: passportPhotoUrl,
+            passport_photo_path: passportPhotoPath,
+            nationality,
+            dob,
+            id_no: nrcNo || passportNo,
+            document_type: passportNo ? 'Passport' : 'NRC'
+        };
+
+        if (targetTickets.length > 0) {
+            await batchUpdateTickets(targetTickets.map(t => ({ id: t.id, data })));
+            targetTickets.forEach(t => Object.assign(t, data));
+        }
+
+        if (matchingVisas.length > 0) {
+            const visaUpdates = {
+                applicant_name: data.name,
+                nrc_no: nrcNo,
+                passport_no: passportNo,
+                passport_expiry: passportExpiry,
+                passport_photo_url: passportPhotoUrl,
+                passport_photo_path: passportPhotoPath,
+                nationality,
+                dob
+            };
+            await Promise.all(matchingVisas.map(v => updateVisaApplication(v.id, visaUpdates).then(() => Object.assign(v, visaUpdates)).catch(() => {})));
+        }
+
+        // Delete previous Storage file if replaced by a new Storage file
+        const prevPath = uploadState?.previousPath || '';
+        if (prevPath && passportPhotoPath && prevPath !== passportPhotoPath) {
+            deletePassportPhoto(prevPath).catch(() => {});
+        }
+        // Delete any intermediate uploads if user picked multiple files before saving
+        if (uploadState?.newlyUploadedPaths) {
+            uploadState.newlyUploadedPaths.forEach(p => {
+                if (p && p !== passportPhotoPath) deletePassportPhoto(p).catch(() => {});
+            });
+        }
+
+        Object.assign(client, data);
+        buildClientList();
+
+        // Keep client detail view pinned to the updated client key even if passport_no / name changed
+        if (targetTickets.length > 0) {
+            const updatedKey = clientKeyFromTicket(targetTickets[0]);
+            if (updatedKey) {
+                searchState.selectedClientKey = updatedKey;
+            }
+        }
+
         closeModal();
         showToast('Travel documents updated.', 'success');
         renderClientDetailView();
     } catch (err) {
         console.error('Failed to update travel documents', err);
-        showToast('Failed to update travel documents.', 'error');
+        showToast(err.message || 'Failed to update travel documents.', 'error');
+    } finally {
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = origBtnHtml;
+        }
     }
 }
 

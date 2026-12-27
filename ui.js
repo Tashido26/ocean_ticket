@@ -1519,7 +1519,7 @@ function ageBucket(age) {
     return 'Adult';
 }
 
-function normalizePassportDateForInput(value, { isBirth = false } = {}) {
+export function normalizePassportDateForInput(value, { isBirth = false } = {}) {
     const raw = String(value || '').trim();
     if (!raw) return '';
     if (isPlaceholderDate(raw)) return '';
@@ -3308,15 +3308,18 @@ export async function scanPassportWithGemini(file, passengerIndex = 0) {
         if (response.ok) {
             const data = await response.json();
             if (data && data.ok) {
+                const rawDob = data.dob || data.dateOfBirth || data.rawGemini?.dateOfBirth || data.rawGemini?.dob || '';
+                const rawIssue = data.issueDate || data.dateOfIssue || data.rawGemini?.issueDate || data.rawGemini?.dateOfIssue || '';
+                const rawExpiry = data.expiry || data.expiryDate || data.dateOfExpiry || data.expirationDate || data.rawGemini?.expiryDate || data.rawGemini?.expiry || data.rawGemini?.dateOfExpiry || '';
                 return {
-                    fullName: data.fullName || '',
-                    passportNumber: data.passportNo || data.passportNumber || '',
-                    dateOfBirth: data.dob || data.dateOfBirth || '',
-                    issueDate: data.issueDate || data.dateOfIssue || data.rawGemini?.issueDate || data.rawGemini?.dateOfIssue || '',
-                    expiryDate: data.expiry || data.expiryDate || '',
-                    nationality: data.nationality || '',
+                    fullName: data.fullName || data.rawGemini?.fullName || '',
+                    passportNumber: data.passportNo || data.passportNumber || data.rawGemini?.passportNo || '',
+                    dateOfBirth: normalizePassportDateForInput(rawDob, { isBirth: true }) || rawDob,
+                    issueDate: normalizePassportDateForInput(rawIssue, { isBirth: false }) || rawIssue,
+                    expiryDate: normalizePassportDateForInput(rawExpiry, { isBirth: false }) || rawExpiry,
+                    nationality: data.nationality || data.rawGemini?.nationality || '',
                     placeOfBirth: data.placeOfBirth || data.birthPlace || data.rawGemini?.placeOfBirth || '',
-                    sex: data.sex || '',
+                    sex: data.sex || data.rawGemini?.sex || '',
                     title: data.title || '',
                 };
             }
