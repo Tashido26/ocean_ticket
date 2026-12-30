@@ -1447,6 +1447,10 @@ export function openSubAgentStatementModal(accountName, initialMonth = searchSta
         `;
 
         openModal(content);
+        const modalContentEl = document.getElementById('modal')?.querySelector('.modal-content');
+        if (modalContentEl) {
+            modalContentEl.classList.add('subagent-statement-dialog');
+        }
 
         document.getElementById('stmtMonthSelect')?.addEventListener('change', (e) => {
             selMonth = e.target.value;

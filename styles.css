@@ -12989,8 +12989,22 @@ body.dark-theme .sub-agent-actions .btn-view-subagent-breakdown {
     border-color: #334155;
 }
 
+html body #modal .modal-content.subagent-statement-dialog,
+html body.material-theme #modal .modal-content.subagent-statement-dialog {
+    width: min(960px, 94vw) !important;
+    max-width: 960px !important;
+    max-height: 90vh !important;
+    padding: 1.4rem 1.65rem !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+}
+
 .subagent-statement-modal {
-    min-width: min(760px, 88vw);
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 .subagent-statement-filters {

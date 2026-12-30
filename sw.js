@@ -1,10 +1,10 @@
-const CACHE_NAME = 'ocean-travel-1c192ee6';
+const CACHE_NAME = 'ocean-travel-f0230761';
 const CORE_ASSETS = [
     './',
     './index.html',
     './manifest.json',
     './ocean-travel-logo.png',
-    './app-styles.min.css?v=8b361b35',
+    './app-styles.min.css?v=9856ccef',
     './vendor/datepicker.min.css',
     './vendor/datepicker-full.min.js',
     './vendor/chart.min.js',
@@ -22,7 +22,7 @@ const CORE_ASSETS = [
     './settlement.js?v=4fbf24a9',
     './clients.js?v=a4978925',
     './reports.js?v=a96e72e7',
-    './search.js?v=42ee7d7a',
+    './search.js?v=d13f2077',
     './manage.js?v=e0918f25',
     './history.js?v=e6df389c',
     './hotel.js?v=5036b396',
