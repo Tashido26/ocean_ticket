@@ -145,7 +145,7 @@ JSON schema:
   "issuedDate": "e.g. 27 Nov 2026 (or empty string if not shown)",
   "passengers": [
     {
-      "name": "UPPERCASE FULL NAME without (First name)/(Last name)/(Adults) labels, e.g. KHAING ZIN PHYO",
+      "name": "UPPERCASE FULL NAME without (First name)/(Last name)/(Adults) labels, e.g. KHAING ZIN PHYO. IMPORTANT: NEVER deduplicate identical first and last names — if the document shows 'KYWIN (First name) KYWIN (Last name)' or 'KYWIN KYWIN (Adults)', you MUST return 'KYWIN KYWIN', NEVER shorten to 'KYWIN'.",
       "type": "Adult | Child | Infant",
       "pnr": "This passenger's distinct Airline Booking Reference(s) joined with ' / ' in flight order, e.g. 'ID5N8Z / EYDGRF' or 'VD7LWP / EYDGRF'",
       "sectorPnrs": ["This passenger's PNR for flight[0]", "This passenger's PNR for flight[1]"],
@@ -187,8 +187,9 @@ Rules:
 - NEVER drop purchased 'Additional Baggage Allowance' (whether status is Successful or Processing). If outbound and return sectors have different checked baggage weights, ALWAYS list each sector separately on its own line.
 - NEVER duplicate carry-on dimensions on both Line 1 and Line 2. Always include the 7 kg carry-on/combined weight on Line 1 if mentioned anywhere in the Baggage Allowance section.
 - NEVER return 'To be advised at check-in' if any E-ticket number (like 297-3944369635 or 13-digit number) is printed anywhere on the document.
-- Strip '(First name)', '(Last name)', '(Adults)', '(Adult)' from passenger names.
+- Strip '(First name)', '(Last name)', '(Adults)', '(Adult)' from passenger names, but NEVER remove or collapse repeated name words when First name and Last name are identical (e.g. 'KYWIN (First name) KYWIN (Last name)' or 'AUNG (First name) AUNG (Last name)' MUST be returned verbatim as 'KYWIN KYWIN' / 'AUNG AUNG').
 - Always include the IATA 3-letter code in parentheses on depAirport and arrAirport (e.g. Taiwan Taoyuan International Airport (TPE)).
+- When calculating flight duration across timezones, note that Myanmar (RGN, MDL) is UTC+6:30, Thailand/Vietnam (BKK, DMK, CNX, SGN, HAN) is UTC+7:00, and China/Hong Kong/Singapore/Malaysia/Taiwan (CAN, PEK, PVG, KMG, HKG, SIN, KUL, TPE) is UTC+8:00.
 - Preserve exact piece counts AND kg weights (e.g. '2 pieces per person, 32 kg each').`;
 
 const HOTEL_PROMPT = `You are a travel agency hotel voucher / booking confirmation parser. Extract ALL hotel reservation details from the attached PDF or image (Agoda, Trip.com, Booking.com, Expedia, or hotel confirmation screenshot).
@@ -201,7 +202,7 @@ JSON schema:
   "bookingId": "Booking ID (digits/alphanumeric if shown, else empty string)",
   "bookingRefNo": "Hotel / Agoda / OTA Reference Number if shown, else empty string",
   "memberId": "Member ID if shown, else empty string",
-  "clientName": "PRIMARY GUEST FULL NAME in UPPERCASE (e.g. AYE AYE LWIN)",
+  "clientName": "PRIMARY GUEST FULL NAME in UPPERCASE (e.g. AYE AYE LWIN; NEVER deduplicate identical first/last names like KYWIN KYWIN)",
   "countryOfResidence": "Country name (default Myanmar if not shown)",
   "arrivalDate": "Month D, YYYY (e.g. December 5, 2026)",
   "departureDate": "Month D, YYYY (e.g. December 10, 2026)",
