@@ -14,7 +14,10 @@ import {
     generateHkExpressPdfDoc,
     renderAirChinaTicketHtml,
     generateAirChinaPdfDoc,
-    parseAirChinaBaggageDetails
+    parseAirChinaBaggageDetails,
+    renderChinaSouthernTicketHtml,
+    generateChinaSouthernPdfDoc,
+    parseChinaSouthernBaggageDetails
 } from '../new-airlines-converter.js';
 
 import {
@@ -364,6 +367,83 @@ cannot exceed 158 cm
     assert.equal(bag20.carryHeadline, '1 piece per person, 7 kg');
 
     const bag30 = parseAirChinaBaggageDetails({ checkedBaggage: '30 kg per person', carryOnWeight: '7kg' });
+    assert.equal(bag30.hasChecked, true);
+    assert.equal(bag30.checkedPrimaryLines[0], '30 kg per person');
+});
+
+test('China Southern Airlines (CZ - 784): auto-detection, transparent logo, 7kg carry-on & exact baggage (0kg / 20kg / 30kg)', async () => {
+    assert.equal(detectAirlineFromText('China Southern Airlines CZ3056 Yangon to Guangzhou'), 'China Southern');
+    assert.equal(detectAirlineFromText('Ticket No: 784-3971646401'), 'China Southern');
+    assert.equal(getAirlineCarrierName('CZ3056'), 'CHINA SOUTHERN AIRLINES');
+    assert.match(generateTicketNumber('China Southern'), /^784 \d{10}$/);
+
+    const rawTripChinaSouthern = `
+Itinerary
+Booking Information
+Booking No. 1688904419998877
+Yangon - Guangzhou
+Name Class E-ticket No. Airline Booking Reference
+AUNG MYAT (First
+name) THU (Last name)
+Economy 784-3971646401 CZ9K2M
+Flight Information
+Yangon - Guangzhou
+Departure 11:45, January 18, 2027, Yangon International Airport T1
+Arrival 16:15, January 18, 2027, Guangzhou Baiyun International Airport T2
+Airline China Southern Airlines CZ3056
+Baggage Allowance
+Yangon - Guangzhou
+AUNG MYAT THU (Adults)
+Personal item 1 small personal item
+Carry-on baggage 1 piece per person, 7 kg each
+Dimensions of each piece cannot exceed 55x40x20 cm
+Checked baggage 1 piece per person, 23 kg
+Dimensions (length + width + height) of each piece cannot exceed 158 cm
+`;
+
+    const parsed = parseItineraryText(rawTripChinaSouthern);
+    assert.equal(parsed.airline, 'China Southern');
+    assert.equal(parsed.bookingNo, '1688904419998877');
+    assert.equal(parsed.pnr, 'CZ9K2M');
+    assert.equal(parsed.eTicketNo, '784-3971646401');
+    assert.equal(parsed.passengerName, 'AUNG MYAT THU');
+    assert.equal(parsed.flightNo, 'CZ3056');
+    assert.equal(parsed.carryOnWeight, '7kg');
+
+    const html = renderAirAsiaTicketHtml(parsed);
+    assert.match(html, /China Southern Airlines \(CZ - 784\)/i);
+    assert.match(html, /data:image\/png;base64,/);
+    assert.match(html, /1688904419998877/);
+    assert.match(html, /CZ9K2M/);
+    assert.match(html, /784-3971646401/);
+    assert.match(html, /AUNG MYAT THU/);
+    assert.match(html, /CZ3056/);
+    assert.match(html, /Guangzhou Baiyun International Airport \(CAN\)/);
+    assert.match(html, /7 kg/i);
+    assert.match(html, /overflow-wrap:anywhere/);
+
+    const doc = await generateAirAsiaPdfDoc(parsed);
+    assert.ok(doc);
+    assert.match(buildTicketDownloadFilename(parsed, 'pdf'), /^ChinaSouthern_ETicket_CZ9K2M_/);
+
+    // Case B: 7kg Hand Carry + No Checked Baggage purchased
+    const noBagHtml = renderChinaSouthernTicketHtml({
+        ...parsed,
+        carryOnWeight: '7kg',
+        carryOnBaggage: '1 piece per person\nMax 55 x 40 x 20 cm per piece',
+        checkedBaggage: 'No free baggage allowance'
+    });
+    assert.match(noBagHtml, /NOT INCLUDED \(0 KG\)/);
+    assert.match(noBagHtml, /No free checked baggage allowance \(Not purchased\)/);
+    assert.match(noBagHtml, /1 piece per person, 7 kg/);
+
+    // Case C: 7kg Hand Carry + 20kg / 30kg Purchased Checked Baggage
+    const bag20 = parseChinaSouthernBaggageDetails({ checkedBaggage: '20 kg per person (Purchased)', carryOnWeight: '7kg' });
+    assert.equal(bag20.hasChecked, true);
+    assert.equal(bag20.checkedPrimaryLines[0], '20 kg per person (Purchased)');
+    assert.equal(bag20.carryHeadline, '1 piece per person, 7 kg');
+
+    const bag30 = parseChinaSouthernBaggageDetails({ checkedBaggage: '30 kg per person', carryOnWeight: '7kg' });
     assert.equal(bag30.hasChecked, true);
     assert.equal(bag30.checkedPrimaryLines[0], '30 kg per person');
 });

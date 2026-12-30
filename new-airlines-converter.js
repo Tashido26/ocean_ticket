@@ -5,7 +5,8 @@ import {
     CATHAY_PACIFIC_LOGO_DATA_URL,
     HONG_KONG_AIRLINES_LOGO_DATA_URL,
     HK_EXPRESS_LOGO_DATA_URL,
-    AIR_CHINA_LOGO_DATA_URL
+    AIR_CHINA_LOGO_DATA_URL,
+    CHINA_SOUTHERN_LOGO_DATA_URL
 } from './new-airlines-logos.js';
 import {
     resolveAirportName,
@@ -19,6 +20,7 @@ import {
  */
 export async function getNewAirlineLogoDataUrl(airline) {
     if (/Air China|\bCA\b/i.test(airline || '')) return AIR_CHINA_LOGO_DATA_URL;
+    if (/China Southern|\bCZ\b/i.test(airline || '')) return CHINA_SOUTHERN_LOGO_DATA_URL;
     if (/China Eastern/i.test(airline || '')) return CHINA_EASTERN_LOGO_DATA_URL;
     if (/Vietnam/i.test(airline || '')) return VIETNAM_AIRLINES_LOGO_DATA_URL;
     if (/Cathay/i.test(airline || '')) return CATHAY_PACIFIC_LOGO_DATA_URL;
@@ -3373,6 +3375,829 @@ export async function generateAirChinaPdfDoc(data = {}) {
     doc.setFontSize(7);
     doc.setTextColor(140, 149, 159);
     doc.text('Air China Limited (CA - 999)  |  Star Alliance Member  |  Beijing Capital International Airport  |  www.airchina.com', marginL + contentW / 2, curY, { align: 'center' });
+
+    return doc;
+}
+
+/* ========================================================================= */
+/* 7. CHINA SOUTHERN AIRLINES (CZ / 784) - DEDICATED FLAG CARRIER HTML & PDF */
+/* ========================================================================= */
+
+export function parseChinaSouthernBaggageDetails(data = {}) {
+    const rawChecked = String(data.checkedBaggage || '').trim();
+    const checkedLines = rawChecked.split('\n').map(l => l.trim()).filter(Boolean);
+    const noBagRx = /(?:no\s*free\s*baggage|no\s*checked\s*baggage|no\s*baggage\s*allowance|not\s*purchased|not\s*included|(?<!\d)0\s*(?:kg|pcs?|pieces?)\b|\bnil\b|\bnone\b)/i;
+
+    let hasChecked = true;
+    let checkedStatus = 'INCLUDED';
+    let checkedPrimaryLines = [];
+    let checkedSub = 'Dimensions (L + W + H) of each piece cannot exceed 158 cm';
+
+    if (checkedLines.length > 0 && noBagRx.test(checkedLines[0])) {
+        hasChecked = false;
+        checkedStatus = 'NOT INCLUDED (0 KG)';
+        checkedPrimaryLines = ['No free checked baggage allowance (Not purchased)'];
+        checkedSub = 'Checked baggage is not included on this fare; additional allowance must be purchased separately';
+    } else if (checkedLines.length > 1 && checkedLines.every(l => /[:→\-]/.test(l) && (/\d+\s*kg|\d+\s*(?:pc|pcs|pieces?)|no\s*free/i.test(l)))) {
+        hasChecked = true;
+        checkedStatus = 'PER SECTOR';
+        checkedPrimaryLines = checkedLines;
+        checkedSub = 'Dimensions (L + W + H) of each piece cannot exceed 158 cm';
+    } else if (checkedLines.length > 0) {
+        const first = checkedLines[0]
+            .replace(/^Checked\s*(?:baggage)?\s*:\s*/i, '')
+            .replace(/\s*\|\s*Carry-on\s*:.*$/i, '')
+            .trim();
+        if (noBagRx.test(first)) {
+            hasChecked = false;
+            checkedStatus = 'NOT INCLUDED (0 KG)';
+            checkedPrimaryLines = ['No free checked baggage allowance (Not purchased)'];
+            checkedSub = 'Checked baggage is not included on this fare; additional allowance must be purchased separately';
+        } else {
+            checkedPrimaryLines = [first];
+            if (checkedLines.length > 1) {
+                checkedSub = checkedLines.slice(1).join(' • ');
+            }
+        }
+    } else {
+        checkedPrimaryLines = ['1 piece per person, 23 kg'];
+    }
+
+    const carryWeightRaw = resolveCarryOnText(data, '7kg');
+    const carryWeightDisplay = carryWeightRaw.replace(/(\d+)\s*kg/i, '$1 kg');
+    const rawCarryLines = String(data.carryOnBaggage || '').split('\n').map(l => l.trim()).filter(Boolean);
+    let carryHeadline = rawCarryLines[0] || '1 piece per person';
+    if (!/\d+\s*kg/i.test(carryHeadline)) {
+        carryHeadline = `${carryHeadline}, ${carryWeightDisplay}`;
+    }
+    const carrySub = rawCarryLines[1] || 'Dimensions of each piece cannot exceed 55 x 40 x 20 cm';
+
+    const rawPersonalLines = String(data.personalItem || '').split('\n').map(l => l.trim()).filter(Boolean);
+    const personalHeadline = rawPersonalLines[0] || '1 small personal item';
+    const personalSub = rawPersonalLines[1] || 'Must be placed under the seat in front of you';
+
+    return {
+        hasChecked,
+        checkedStatus,
+        checkedPrimaryLines,
+        checkedSub,
+        carryWeightDisplay,
+        carryHeadline,
+        carrySub,
+        personalHeadline,
+        personalSub
+    };
+}
+
+function prepareChinaSouthernPassengers(data = {}, fallbackPnr = '', fallbackTicket = '') {
+    if (Array.isArray(data.passengers) && data.passengers.length > 0) {
+        return data.passengers.map(p => ({
+            name: normalizePaxName(p.name),
+            type: p.type || 'Adult',
+            eticket: (p.eticket || p.eTicketNo || '').trim() || fallbackTicket,
+            pnr: (p.pnr || '').trim().toUpperCase() || fallbackPnr
+        }));
+    }
+    return [{
+        name: normalizePaxName(data.passengerName),
+        type: data.passengerType || 'Adult',
+        eticket: fallbackTicket,
+        pnr: fallbackPnr
+    }];
+}
+
+function prepareChinaSouthernFlights(data = {}, fallbackPnr = '') {
+    const rawList = (Array.isArray(data.flights) && data.flights.length > 0)
+        ? data.flights
+        : [{
+            flightNo: data.flightNo || 'CZ3056',
+            airlineName: data.airlineName || 'China Southern Airlines',
+            pnr: data.pnr || fallbackPnr,
+            depTime: data.depTime || '11:45',
+            depDateFormatted: data.depDateFormatted || 'Monday, 18 January 2027',
+            depAirport: data.depAirport || 'Yangon International Airport (RGN)',
+            depTerminal: data.depTerminal || 'Terminal 1',
+            arrTime: data.arrTime || '16:15',
+            arrDateFormatted: data.arrDateFormatted || data.depDateFormatted || 'Monday, 18 January 2027',
+            arrAirport: data.arrAirport || 'Guangzhou Baiyun International Airport (CAN)',
+            arrTerminal: data.arrTerminal || 'Terminal 2',
+            route: data.route || 'Yangon (RGN) - Guangzhou (CAN)',
+            duration: data.duration || '',
+            aircraft: data.aircraft || '',
+            flightClass: data.flightClass || 'Economy'
+        }];
+
+    return rawList.map(fl => {
+        const fromCode = extractAirportCode(fl.depAirport) || extractAirportCode(fl.route) || 'RGN';
+        const routeCodes = (String(fl.route || '').match(/\b([A-Z]{3})\b/g) || []);
+        const toCode = extractAirportCode(fl.arrAirport) || routeCodes[1] || 'CAN';
+        const depAirportClean = String(fl.depAirport || `${extractCityName(fl.depAirport) || fromCode} (${fromCode})`).trim();
+        const arrAirportClean = String(fl.arrAirport || `${extractCityName(fl.arrAirport) || toCode} (${toCode})`).trim();
+        const depTerm = formatTerminalDisplay(fl.depTerminal || '');
+        const arrTerm = formatTerminalDisplay(fl.arrTerminal || '');
+        const depTermLong = depTerm ? (depTerm.startsWith('T') && /^T\d/i.test(depTerm) ? `Terminal ${depTerm.slice(1)}` : depTerm) : '';
+        const arrTermLong = arrTerm ? (arrTerm.startsWith('T') && /^T\d/i.test(arrTerm) ? `Terminal ${arrTerm.slice(1)}` : arrTerm) : '';
+        const rawFn = String(fl.flightNo || 'CZ3056').trim().toUpperCase().replace(/\s+/g, '');
+        const flightNo = /^[A-Z]{2}\d+$/.test(rawFn) ? rawFn : (fl.flightNo || 'CZ3056');
+        const routeLabel = fl.route || `${extractCityName(depAirportClean) || fromCode} (${fromCode}) → ${extractCityName(arrAirportClean) || toCode} (${toCode})`;
+
+        return {
+            ...fl,
+            flightNo,
+            airlineName: fl.airlineName || 'China Southern Airlines',
+            sectorPnr: String(fl.pnr || fallbackPnr || '').trim().toUpperCase(),
+            fromCode,
+            toCode,
+            depAirportClean,
+            arrAirportClean,
+            depTermLong,
+            arrTermLong,
+            depDateLabel: fl.depDateFormatted || '',
+            arrDateLabel: fl.arrDateFormatted || fl.depDateFormatted || '',
+            depDateShort: formatShortDate(fl.depDateFormatted || ''),
+            arrDateShort: formatShortDate(fl.arrDateFormatted || fl.depDateFormatted || ''),
+            cabinLabel: fl.flightClass || data.flightClass || 'Economy',
+            routeLabel
+        };
+    });
+}
+
+export function renderChinaSouthernTicketHtml(data = {}) {
+    const logoSrc = CHINA_SOUTHERN_LOGO_DATA_URL;
+    const pnr = String(data.pnr || (Array.isArray(data.pnrs) && data.pnrs.join(' / ')) || '').trim().toUpperCase() || 'To be advised';
+    const bookingNo = String(data.bookingNo || '').trim();
+    const hasDistinctBookingNo = Boolean(bookingNo && bookingNo.toUpperCase() !== pnr);
+    const rawTopTicket = String(data.eTicketNo || data.ticketNo || '').trim();
+    const topTicketDisplay = rawTopTicket || 'To be advised at check-in';
+    const flightClass = String(data.flightClass || (data.flights && data.flights[0]?.flightClass) || 'Economy').trim();
+    const checkinDisplay = String(data.checkinNotice || '').trim() || 'At least 3 hours prior to departure';
+
+    const paxList = prepareChinaSouthernPassengers(data, pnr === 'To be advised' ? '' : pnr, topTicketDisplay);
+    const flights = prepareChinaSouthernFlights(data, pnr === 'To be advised' ? '' : pnr);
+    const bag = parseChinaSouthernBaggageDetails(data);
+
+    return `
+    <div class="airasia-ticket-wrapper" id="airAsiaTicketDocument" style="background:#ffffff; color:#0F1E36; font-family:'Inter', 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; padding:32px 38px; border-radius:10px; box-shadow:0 3px 16px rgba(0,32,91,0.08); max-width:800px; margin:0 auto; box-sizing:border-box; line-height:1.45; overflow:hidden; -webkit-print-color-adjust:exact; print-color-adjust:exact;">
+
+        <!-- Top China Southern Sky Blue & Kapok Red Accent Rules -->
+        <div style="height:4.5px; background:linear-gradient(90deg, #0088CE 0%, #006CB5 72%, #00205B 100%); border-radius:2px 2px 0 0;"></div>
+        <div style="height:1.5px; background:#E6002D; margin-top:2px; margin-bottom:20px;"></div>
+
+        <!-- Header -->
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:18px; margin-bottom:20px; padding-bottom:16px; border-bottom:1px solid #D8E6F2; flex-wrap:wrap;">
+            <div style="flex:0 0 auto; min-width:0;">
+                <img src="${logoSrc}" alt="China Southern Airlines" style="height:40px; max-width:215px; width:auto; object-fit:contain; display:block;">
+            </div>
+            <div style="text-align:right; flex:1 1 240px; min-width:0;">
+                <div style="font-size:16px; font-weight:800; color:#00205B; letter-spacing:0.6px; text-transform:uppercase;">Electronic Ticket Itinerary</div>
+                <div style="font-size:10.5px; font-weight:700; color:#0088CE; letter-spacing:0.65px; margin-top:2px; text-transform:uppercase;">China Southern Airlines (CZ - 784) • Guangzhou Hub</div>
+                ${hasDistinctBookingNo ? `<div style="font-size:11px; color:#52647A; margin-top:3px; overflow-wrap:anywhere;">Booking No. <strong style="color:#00205B;">${escapeHtml(bookingNo)}</strong></div>` : (data.issuedDate ? `<div style="font-size:10.5px; color:#52647A; margin-top:3px;">Issued: ${escapeHtml(data.issuedDate)}</div>` : '')}
+            </div>
+        </div>
+
+        <!-- Booking Summary Strip -->
+        <table style="width:100%; border-collapse:collapse; table-layout:fixed; background:#F4F9FD; border:1px solid #CFE2F1; font-size:11.5px; margin-bottom:22px;">
+            <tr>
+                <td style="padding:10px 12px; border:1px solid #CFE2F1; width:26%; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                    <div style="font-size:9px; font-weight:700; color:#52647A; text-transform:uppercase; letter-spacing:0.45px;">Airline Booking Ref (PNR)</div>
+                    <div style="font-size:14px; font-weight:800; color:#0088CE; letter-spacing:0.6px; margin-top:3px;">${escapeHtml(pnr)}</div>
+                </td>
+                <td style="padding:10px 12px; border:1px solid #CFE2F1; width:26%; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                    <div style="font-size:9px; font-weight:700; color:#52647A; text-transform:uppercase; letter-spacing:0.45px;">${hasDistinctBookingNo ? 'Booking / Order No.' : 'E-Ticket Number'}</div>
+                    <div style="font-size:12px; font-weight:700; color:#00205B; margin-top:3px;">${escapeHtml(hasDistinctBookingNo ? bookingNo : topTicketDisplay)}</div>
+                </td>
+                <td style="padding:10px 12px; border:1px solid #CFE2F1; width:22%; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                    <div style="font-size:9px; font-weight:700; color:#52647A; text-transform:uppercase; letter-spacing:0.45px;">Cabin Class &amp; Status</div>
+                    <div style="font-size:12px; font-weight:700; color:#00205B; margin-top:3px;">${escapeHtml(flightClass)} · <span style="color:#15803D;">Confirmed</span></div>
+                </td>
+                <td style="padding:10px 12px; border:1px solid #CFE2F1; width:26%; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                    <div style="font-size:9px; font-weight:700; color:#52647A; text-transform:uppercase; letter-spacing:0.45px;">Airport Check-in</div>
+                    <div style="font-size:11.5px; font-weight:700; color:#00205B; margin-top:3px;">${escapeHtml(checkinDisplay)}</div>
+                </td>
+            </tr>
+        </table>
+
+        <!-- Section: Passenger Information -->
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+            <span style="display:inline-block; width:3.5px; height:14px; background:#0088CE; border-radius:2px;"></span>
+            <span style="font-size:12px; font-weight:800; color:#00205B; text-transform:uppercase; letter-spacing:0.55px;">Passenger Information</span>
+        </div>
+
+        <table style="width:100%; border-collapse:collapse; table-layout:fixed; font-size:11.5px; margin-bottom:22px; border:1px solid #CFE2F1;">
+            <thead>
+                <tr style="background:#00205B; color:#ffffff; text-align:left;">
+                    <th style="padding:8px 12px; border:1px solid #00205B; width:39%; font-size:10px; letter-spacing:0.45px;">PASSENGER NAME</th>
+                    <th style="padding:8px 12px; border:1px solid #00205B; width:13%; font-size:10px; letter-spacing:0.45px;">TYPE</th>
+                    <th style="padding:8px 12px; border:1px solid #00205B; width:27%; font-size:10px; letter-spacing:0.45px;">E-TICKET NO.</th>
+                    <th style="padding:8px 12px; border:1px solid #00205B; width:21%; font-size:10px; letter-spacing:0.45px;">BOOKING REF</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${paxList.map((p, idx) => `
+                <tr style="background:${idx % 2 === 0 ? '#ffffff' : '#F4F9FD'};">
+                    <td style="padding:9px 12px; border:1px solid #CFE2F1; font-weight:800; color:#00205B; overflow-wrap:anywhere; word-break:break-word;">${escapeHtml(p.name)}</td>
+                    <td style="padding:9px 12px; border:1px solid #CFE2F1; color:#475569; overflow-wrap:anywhere;">${escapeHtml(p.type)}</td>
+                    <td style="padding:9px 12px; border:1px solid #CFE2F1; font-weight:700; color:#0F1E36; overflow-wrap:anywhere; word-break:break-word;">${escapeHtml(p.eticket || topTicketDisplay)}</td>
+                    <td style="padding:9px 12px; border:1px solid #CFE2F1; font-weight:800; color:#0088CE; letter-spacing:0.4px; overflow-wrap:anywhere; word-break:break-word;">${escapeHtml(p.pnr || pnr)}</td>
+                </tr>
+                `).join('')}
+            </tbody>
+        </table>
+
+        <!-- Section: Flight Itinerary -->
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+            <span style="display:inline-block; width:3.5px; height:14px; background:#0088CE; border-radius:2px;"></span>
+            <span style="font-size:12px; font-weight:800; color:#00205B; text-transform:uppercase; letter-spacing:0.55px;">Flight Itinerary</span>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:22px;">
+            ${flights.map(fl => `
+            <div style="border:1px solid #CFE2F1; border-radius:7px; overflow:hidden; background:#ffffff;">
+                <!-- Sector Ribbon -->
+                <div style="background:#F2F8FC; border-bottom:1px solid #CFE2F1; padding:8px 14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
+                        <span style="background:#0088CE; color:#ffffff; font-weight:800; font-size:11.5px; padding:2px 9px; border-radius:4px; letter-spacing:0.5px;">${escapeHtml(fl.flightNo)}</span>
+                        <span style="font-weight:700; font-size:12px; color:#00205B;">${escapeHtml(fl.airlineName)}</span>
+                        <span style="color:#94A3B8;">•</span>
+                        <span style="font-size:11.5px; font-weight:600; color:#475569;">${escapeHtml(fl.cabinLabel)}</span>
+                        ${fl.aircraft ? `<span style="color:#94A3B8;">•</span><span style="font-size:11px; color:#52647A;">${escapeHtml(fl.aircraft)}</span>` : ''}
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        ${fl.sectorPnr ? `<span style="background:#FFF1F3; color:#C8102E; border:1px solid #FECDD3; font-weight:800; font-size:10.5px; padding:2px 8px; border-radius:4px; letter-spacing:0.4px;">PNR: ${escapeHtml(fl.sectorPnr)}</span>` : ''}
+                        <span style="background:#ECFDF5; color:#15803D; border:1px solid #A7F3D0; font-weight:700; font-size:10.5px; padding:2px 8px; border-radius:4px;">CONFIRMED</span>
+                    </div>
+                </div>
+
+                <!-- Departure / Route / Arrival Grid -->
+                <table style="width:100%; border-collapse:collapse; table-layout:fixed;">
+                    <tr>
+                        <td style="padding:13px 14px; width:41%; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                            <div style="font-size:9px; font-weight:700; color:#52647A; text-transform:uppercase; letter-spacing:0.5px;">Departure</div>
+                            <div style="display:flex; align-items:baseline; gap:8px; margin-top:3px; flex-wrap:wrap;">
+                                <span style="font-size:20px; font-weight:800; color:#00205B; letter-spacing:0.3px;">${escapeHtml(fl.depTime || '—')}</span>
+                                <span style="font-size:12px; font-weight:800; color:#0088CE;">${escapeHtml(fl.fromCode)}</span>
+                            </div>
+                            <div style="font-size:11.5px; font-weight:700; color:#1E293B; margin-top:3px;">${escapeHtml(fl.depDateLabel)}</div>
+                            <div style="font-size:11.5px; color:#475569; margin-top:2px;">${escapeHtml(fl.depAirportClean)}</div>
+                            ${fl.depTermLong ? `<div style="display:inline-block; margin-top:5px; background:#EBF5FB; color:#00205B; border:1px solid #CFE2F1; font-weight:700; font-size:10.5px; padding:1.5px 7px; border-radius:3px;">${escapeHtml(fl.depTermLong)}</div>` : ''}
+                        </td>
+                        <td style="padding:13px 8px; width:18%; vertical-align:middle; text-align:center;">
+                            <div style="font-size:10px; font-weight:700; color:#52647A; margin-bottom:5px;">${escapeHtml(fl.duration || 'Direct')}</div>
+                            <div style="position:relative; height:2px; background:#B8D7EC; margin:0 6px;">
+                                <span style="position:absolute; left:-2px; top:-3px; width:6px; height:6px; border-radius:50%; background:#0088CE;"></span>
+                                <span style="position:absolute; right:-2px; top:-4px; width:0; height:0; border-top:5px solid transparent; border-bottom:5px solid transparent; border-left:7px solid #E6002D;"></span>
+                            </div>
+                            <div style="font-size:9.5px; color:#64748B; margin-top:6px; font-weight:700;">${escapeHtml(fl.fromCode)} → ${escapeHtml(fl.toCode)}</div>
+                        </td>
+                        <td style="padding:13px 14px; width:41%; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                            <div style="font-size:9px; font-weight:700; color:#52647A; text-transform:uppercase; letter-spacing:0.5px;">Arrival</div>
+                            <div style="display:flex; align-items:baseline; gap:8px; margin-top:3px; flex-wrap:wrap;">
+                                <span style="font-size:20px; font-weight:800; color:#00205B; letter-spacing:0.3px;">${escapeHtml(fl.arrTime || '—')}</span>
+                                <span style="font-size:12px; font-weight:800; color:#0088CE;">${escapeHtml(fl.toCode)}</span>
+                            </div>
+                            <div style="font-size:11.5px; font-weight:700; color:#1E293B; margin-top:3px;">${escapeHtml(fl.arrDateLabel)}</div>
+                            <div style="font-size:11.5px; color:#475569; margin-top:2px;">${escapeHtml(fl.arrAirportClean)}</div>
+                            ${fl.arrTermLong ? `<div style="display:inline-block; margin-top:5px; background:#EBF5FB; color:#00205B; border:1px solid #CFE2F1; font-weight:700; font-size:10.5px; padding:1.5px 7px; border-radius:3px;">${escapeHtml(fl.arrTermLong)}</div>` : ''}
+                        </td>
+                    </tr>
+                </table>
+            </div>
+            `).join('')}
+        </div>
+
+        <!-- Section: Baggage Allowance (Exact Checked & 7kg Hand Carry) -->
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+            <span style="display:inline-block; width:3.5px; height:14px; background:#0088CE; border-radius:2px;"></span>
+            <span style="font-size:12px; font-weight:800; color:#00205B; text-transform:uppercase; letter-spacing:0.55px;">Baggage Allowance</span>
+        </div>
+
+        <table style="width:100%; border-collapse:collapse; table-layout:fixed; font-size:11.5px; margin-bottom:20px; border:1px solid #C5DFEF; background:#F8FBFE;">
+            <tr>
+                <td style="padding:10px 14px; border:1px solid #C5DFEF; width:29%; vertical-align:top; background:#EDF6FC; overflow-wrap:anywhere;">
+                    <div style="font-weight:800; color:#00205B;">Checked Baggage</div>
+                    <span style="display:inline-block; margin-top:4px; font-size:9.5px; font-weight:800; padding:1.5px 6px; border-radius:3px; ${bag.hasChecked ? 'background:#DCFCE7; color:#166534; border:1px solid #86EFAC;' : 'background:#FEF2F2; color:#B91C1C; border:1px solid #FECACA;'}">${escapeHtml(bag.checkedStatus)}</span>
+                </td>
+                <td style="padding:10px 14px; border:1px solid #C5DFEF; width:71%; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                    ${bag.checkedPrimaryLines.map((line, idx) => `
+                        <div style="font-weight:800; font-size:12.5px; color:${bag.hasChecked ? '#00205B' : '#B91C1C'}; ${idx > 0 ? 'margin-top:3px;' : ''}">${escapeHtml(line)}</div>
+                    `).join('')}
+                    <div style="font-size:10.5px; color:#52647A; margin-top:3px;">${escapeHtml(bag.checkedSub)}</div>
+                </td>
+            </tr>
+            <tr>
+                <td style="padding:10px 14px; border:1px solid #C5DFEF; vertical-align:top; background:#EDF6FC; overflow-wrap:anywhere;">
+                    <div style="font-weight:800; color:#00205B;">Carry-on (Hand Carry)</div>
+                    <span style="display:inline-block; margin-top:4px; font-size:9.5px; font-weight:800; padding:1.5px 6px; border-radius:3px; background:#E0F2FE; color:#0369A1; border:1px solid #BAE6FD;">CABIN • ${escapeHtml(bag.carryWeightDisplay.toUpperCase())}</span>
+                </td>
+                <td style="padding:10px 14px; border:1px solid #C5DFEF; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                    <div style="font-weight:800; font-size:12px; color:#00205B;">${escapeHtml(bag.carryHeadline)}</div>
+                    <div style="font-size:10.5px; color:#52647A; margin-top:3px;">${escapeHtml(bag.carrySub)}</div>
+                </td>
+            </tr>
+            <tr>
+                <td style="padding:9px 14px; border:1px solid #C5DFEF; vertical-align:top; background:#EDF6FC; overflow-wrap:anywhere;">
+                    <div style="font-weight:800; color:#00205B;">Personal Item</div>
+                </td>
+                <td style="padding:9px 14px; border:1px solid #C5DFEF; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                    <div style="font-weight:700; font-size:11.5px; color:#00205B;">${escapeHtml(bag.personalHeadline)}</div>
+                    <div style="font-size:10.5px; color:#52647A; margin-top:2px;">${escapeHtml(bag.personalSub)}</div>
+                </td>
+            </tr>
+        </table>
+
+        <!-- Important Information -->
+        <div style="background:#F4F9FD; border:1px solid #CFE2F1; border-radius:6px; padding:11px 15px; font-size:10.5px; color:#475569; line-height:1.55;">
+            <div style="font-weight:800; color:#00205B; margin-bottom:4px; text-transform:uppercase; font-size:10.5px; letter-spacing:0.4px;">Important Travel Information</div>
+            <div>• Please arrive at the departure airport at least <strong>3 hours prior to departure</strong> to allow sufficient time for check-in, baggage drop, security, and immigration formalities.</div>
+            <div>• Passengers must present the valid passport / travel document used at the time of booking during check-in and boarding.</div>
+            <div>• Flight coupons must be used in the exact sequence shown on the itinerary; otherwise the airline reserves the right to refuse carriage.</div>
+        </div>
+
+        <div style="text-align:center; font-size:9.5px; color:#7B8DA4; margin-top:14px;">
+            China Southern Airlines Co., Ltd. (CZ • 784) • Guangzhou Baiyun International Airport • www.csair.com
+        </div>
+    </div>
+    `;
+}
+
+export async function generateChinaSouthernPdfDoc(data = {}) {
+    await loadDocumentLibraries('pdf');
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'p', unit: 'pt', format: 'a4' });
+
+    const logoDataUrl = CHINA_SOUTHERN_LOGO_DATA_URL;
+    const marginL = 38;
+    const marginR = 557;
+    const contentW = marginR - marginL; // 519 pt
+    const pageH = doc.internal.pageSize.getHeight();
+
+    const SKY_BLUE = [0, 136, 206];     // #0088CE China Southern Sky Blue
+    const NAVY = [0, 32, 91];           // #00205B China Southern Deep Navy
+    const KAPOK_RED = [230, 0, 45];     // #E6002D China Southern Kapok Red
+    const TEXT_BODY = [30, 41, 59];     // #1E293B
+    const TEXT_MUT = [82, 100, 122];    // #52647A
+    const BORDER = [207, 226, 241];     // #CFE2F1
+    const BG_CARD = [244, 249, 253];    // #F4F9FD
+    const BG_BAG = [248, 251, 254];     // #F8FBFE
+    const BG_BAG_LBL = [237, 246, 252]; // #EDF6FC
+    const BORDER_BAG = [197, 223, 239]; // #C5DFEF
+    const GREEN = [21, 128, 61];        // #15803D
+    const RED_WARN = [185, 28, 28];     // #B91C1C
+    const CABIN_BLUE = [3, 105, 161];   // #0369A1
+
+    const pnr = String(data.pnr || (Array.isArray(data.pnrs) && data.pnrs.join(' / ')) || '').trim().toUpperCase() || 'To be advised';
+    const bookingNo = String(data.bookingNo || '').trim();
+    const hasDistinctBookingNo = Boolean(bookingNo && bookingNo.toUpperCase() !== pnr);
+    const rawTopTicket = String(data.eTicketNo || data.ticketNo || '').trim();
+    const topTicketDisplay = rawTopTicket || 'To be advised at check-in';
+    const flightClass = String(data.flightClass || (data.flights && data.flights[0]?.flightClass) || 'Economy').trim();
+    const checkinDisplay = String(data.checkinNotice || '').trim() || 'At least 3 hrs prior';
+
+    const paxList = prepareChinaSouthernPassengers(data, pnr === 'To be advised' ? '' : pnr, topTicketDisplay);
+    const flights = prepareChinaSouthernFlights(data, pnr === 'To be advised' ? '' : pnr);
+    const bag = parseChinaSouthernBaggageDetails(data);
+
+    const ensureSpace = (neededPt, currentY) => {
+        if (currentY + neededPt > pageH - 42) {
+            doc.addPage();
+            doc.setFillColor(...SKY_BLUE);
+            doc.rect(marginL, 28, contentW, 3.5, 'F');
+            doc.setFillColor(...KAPOK_RED);
+            doc.rect(marginL, 33, contentW, 1.2, 'F');
+            return 46;
+        }
+        return currentY;
+    };
+
+    // Top Dual Accent Rule (Sky Blue + Kapok Red)
+    doc.setFillColor(...SKY_BLUE);
+    doc.rect(marginL, 28, contentW, 4, 'F');
+    doc.setFillColor(...KAPOK_RED);
+    doc.rect(marginL, 33.5, contentW, 1.3, 'F');
+
+    // Header Transparent Logo (exact 4.5283:1 aspect ratio -> 181 x 40 pt)
+    if (logoDataUrl) {
+        try {
+            doc.addImage(logoDataUrl, 'PNG', marginL, 45, 181, 40);
+        } catch (e) {
+            console.warn('China Southern logo draw error:', e);
+        }
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13.5);
+    doc.setTextColor(...NAVY);
+    doc.text('ELECTRONIC TICKET ITINERARY', marginR, 54, { align: 'right' });
+
+    doc.setFontSize(8.2);
+    doc.setTextColor(...SKY_BLUE);
+    doc.text('CHINA SOUTHERN AIRLINES (CZ - 784)  |  GUANGZHOU HUB', marginR, 67, { align: 'right' });
+
+    if (hasDistinctBookingNo) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(...TEXT_MUT);
+        doc.text(`Booking No. ${toSafeAscii(bookingNo)}`, marginR, 80, { align: 'right' });
+    } else if (data.issuedDate) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(...TEXT_MUT);
+        doc.text(`Issued: ${toSafeAscii(data.issuedDate)}`, marginR, 80, { align: 'right' });
+    }
+
+    doc.setDrawColor(...BORDER);
+    doc.setLineWidth(0.75);
+    doc.line(marginL, 95, marginR, 95);
+
+    let curY = 107;
+
+    // Booking Summary Strip (4 columns with safe wrapping so nothing overflows)
+    const sCol1 = marginL + 134;
+    const sCol2 = sCol1 + 136;
+    const sCol3 = sCol2 + 118;
+
+    const pnrLines = doc.splitTextToSize(toSafeAscii(pnr), 120);
+    const refLines = doc.splitTextToSize(toSafeAscii(hasDistinctBookingNo ? bookingNo : topTicketDisplay), 122);
+    const clsLines = doc.splitTextToSize(`${toSafeAscii(flightClass)} / OK`, 104);
+    const chkLines = doc.splitTextToSize(toSafeAscii(checkinDisplay), marginR - sCol3 - 14);
+    const maxSumLines = Math.max(1, Math.min(2, pnrLines.length), Math.min(2, refLines.length), Math.min(2, clsLines.length), Math.min(2, chkLines.length));
+    const sumH = maxSumLines > 1 ? 46 : 38;
+
+    doc.setFillColor(...BG_CARD);
+    doc.setDrawColor(...BORDER);
+    doc.setLineWidth(0.8);
+    doc.rect(marginL, curY, contentW, sumH, 'FD');
+    [sCol1, sCol2, sCol3].forEach(x => doc.line(x, curY, x, curY + sumH));
+
+    // Cell 1: PNR
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.6);
+    doc.setTextColor(...TEXT_MUT);
+    doc.text('AIRLINE BOOKING REF (PNR)', marginL + 8, curY + 12);
+    doc.setFontSize(10);
+    doc.setTextColor(...SKY_BLUE);
+    doc.text(pnrLines.slice(0, 2), marginL + 8, curY + 26);
+
+    // Cell 2: Booking No or E-Ticket
+    doc.setFontSize(6.6);
+    doc.setTextColor(...TEXT_MUT);
+    doc.text(hasDistinctBookingNo ? 'BOOKING / ORDER NO.' : 'E-TICKET NUMBER', sCol1 + 8, curY + 12);
+    doc.setFontSize(8.5);
+    doc.setTextColor(...NAVY);
+    doc.text(refLines.slice(0, 2), sCol1 + 8, curY + 26);
+
+    // Cell 3: Cabin & Status
+    doc.setFontSize(6.6);
+    doc.setTextColor(...TEXT_MUT);
+    doc.text('CLASS & STATUS', sCol2 + 8, curY + 12);
+    doc.setFontSize(8.4);
+    doc.setTextColor(...NAVY);
+    doc.text(clsLines.slice(0, 2), sCol2 + 8, curY + 26);
+
+    // Cell 4: Check-in
+    doc.setFontSize(6.6);
+    doc.setTextColor(...TEXT_MUT);
+    doc.text('AIRPORT CHECK-IN', sCol3 + 8, curY + 12);
+    doc.setFontSize(8);
+    doc.setTextColor(...NAVY);
+    doc.text(chkLines.slice(0, 2), sCol3 + 8, curY + 26);
+
+    curY += sumH + 16;
+
+    // Section Title Helper
+    const drawSectionHeader = (title, y) => {
+        doc.setFillColor(...SKY_BLUE);
+        doc.rect(marginL, y, 3.2, 11, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.setTextColor(...NAVY);
+        doc.text(title, marginL + 8, y + 9);
+        return y + 16;
+    };
+
+    // Passenger Table
+    curY = drawSectionHeader('PASSENGER INFORMATION', curY);
+
+    const pColType = marginL + 206;
+    const pColTkt = pColType + 68;
+    const pColPnr = pColTkt + 138;
+
+    doc.setFillColor(...NAVY);
+    doc.rect(marginL, curY, contentW, 18, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(255, 255, 255);
+    doc.text('PASSENGER NAME', marginL + 8, curY + 12);
+    doc.text('TYPE', pColType + 8, curY + 12);
+    doc.text('E-TICKET NO.', pColTkt + 8, curY + 12);
+    doc.text('BOOKING REF', pColPnr + 8, curY + 12);
+    curY += 18;
+
+    paxList.forEach((p, idx) => {
+        const nameLines = doc.splitTextToSize(toSafeAscii(p.name), 190);
+        const tktLines = doc.splitTextToSize(toSafeAscii(p.eticket || topTicketDisplay), 124);
+        const pPnrLines = doc.splitTextToSize(toSafeAscii(p.pnr || pnr), marginR - pColPnr - 12);
+        const lineCount = Math.max(1, nameLines.length, tktLines.length, pPnrLines.length);
+        const rowH = Math.max(22, 11 + lineCount * 10.5);
+
+        curY = ensureSpace(rowH + 4, curY);
+        doc.setFillColor(idx % 2 === 0 ? 255 : BG_CARD[0], idx % 2 === 0 ? 255 : BG_CARD[1], idx % 2 === 0 ? 255 : BG_CARD[2]);
+        doc.setDrawColor(...BORDER);
+        doc.setLineWidth(0.7);
+        doc.rect(marginL, curY, contentW, rowH, 'FD');
+        [pColType, pColTkt, pColPnr].forEach(x => doc.line(x, curY, x, curY + rowH));
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.4);
+        doc.setTextColor(...NAVY);
+        doc.text(nameLines, marginL + 8, curY + 14);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(...TEXT_BODY);
+        doc.text(toSafeAscii(p.type), pColType + 8, curY + 14);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(...TEXT_BODY);
+        doc.text(tktLines, pColTkt + 8, curY + 14);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.4);
+        doc.setTextColor(...SKY_BLUE);
+        doc.text(pPnrLines, pColPnr + 8, curY + 14);
+
+        curY += rowH;
+    });
+
+    curY += 16;
+
+    // Flight Itinerary Section
+    curY = ensureSpace(105, curY);
+    curY = drawSectionHeader('FLIGHT ITINERARY', curY);
+
+    flights.forEach((fl) => {
+        const depAirportLines = doc.splitTextToSize(toSafeAscii(fl.depAirportClean), 196);
+        const arrAirportLines = doc.splitTextToSize(toSafeAscii(fl.arrAirportClean), 196);
+        const extraLines = Math.max(depAirportLines.length, arrAirportLines.length) > 1 ? 9 : 0;
+        const cardH = 90 + extraLines;
+        curY = ensureSpace(cardH + 10, curY);
+
+        // Card outer frame
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(...BORDER);
+        doc.setLineWidth(0.8);
+        doc.rect(marginL, curY, contentW, cardH, 'FD');
+
+        // Top Sector Ribbon
+        const ribH = 22;
+        doc.setFillColor(...BG_CARD);
+        doc.rect(marginL, curY, contentW, ribH, 'FD');
+
+        // Flight Number Sky Blue Pill
+        doc.setFillColor(...SKY_BLUE);
+        doc.rect(marginL + 8, curY + 4, 52, 14, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.3);
+        doc.setTextColor(255, 255, 255);
+        doc.text(toSafeAscii(fl.flightNo).slice(0, 9), marginL + 34, curY + 13.5, { align: 'center' });
+
+        // Carrier & Cabin
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.3);
+        doc.setTextColor(...NAVY);
+        const carrierLine = `${toSafeAscii(fl.airlineName)}  |  ${toSafeAscii(fl.cabinLabel)}${fl.aircraft ? `  |  ${toSafeAscii(fl.aircraft)}` : ''}`;
+        const carrierTrunc = doc.splitTextToSize(carrierLine, 270)[0] || '';
+        doc.text(carrierTrunc, marginL + 68, curY + 14);
+
+        // Sector PNR & Status on right
+        let rightCursor = marginR - 8;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        doc.setTextColor(...GREEN);
+        doc.text('CONFIRMED', rightCursor, curY + 14, { align: 'right' });
+        rightCursor -= 60;
+
+        if (fl.sectorPnr) {
+            doc.setTextColor(...KAPOK_RED);
+            doc.text(`PNR: ${toSafeAscii(fl.sectorPnr).slice(0, 12)}`, rightCursor, curY + 14, { align: 'right' });
+        }
+
+        // Body Columns
+        const bodyY = curY + ribH;
+        const depX = marginL + 10;
+        const midCenterX = marginL + contentW / 2;
+        const arrX = marginL + 312;
+
+        // Departure
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.8);
+        doc.setTextColor(...TEXT_MUT);
+        doc.text('DEPARTURE', depX, bodyY + 13);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(14);
+        doc.setTextColor(...NAVY);
+        doc.text(toSafeAscii(fl.depTime || '--:--'), depX, bodyY + 29);
+
+        doc.setFontSize(9.5);
+        doc.setTextColor(...SKY_BLUE);
+        doc.text(toSafeAscii(fl.fromCode), depX + 46, bodyY + 29);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(...TEXT_BODY);
+        doc.text(toSafeAscii(fl.depDateLabel), depX, bodyY + 42);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(...TEXT_MUT);
+        doc.text(depAirportLines.slice(0, 2), depX, bodyY + 53);
+        if (fl.depTermLong) {
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(...NAVY);
+            doc.text(toSafeAscii(fl.depTermLong), depX, bodyY + 53 + Math.min(2, depAirportLines.length) * 9.5);
+        }
+
+        // Center Route Arrow
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(...TEXT_MUT);
+        doc.text(toSafeAscii(fl.duration || 'Direct'), midCenterX, bodyY + 24, { align: 'center' });
+
+        doc.setDrawColor(184, 215, 236);
+        doc.setLineWidth(1.3);
+        doc.line(midCenterX - 32, bodyY + 31, midCenterX + 32, bodyY + 31);
+        doc.setDrawColor(...KAPOK_RED);
+        doc.setLineWidth(1.5);
+        doc.line(midCenterX + 27, bodyY + 27.5, midCenterX + 33, bodyY + 31);
+        doc.line(midCenterX + 27, bodyY + 34.5, midCenterX + 33, bodyY + 31);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(...TEXT_MUT);
+        doc.text(`${toSafeAscii(fl.fromCode)} -> ${toSafeAscii(fl.toCode)}`, midCenterX, bodyY + 43, { align: 'center' });
+
+        // Arrival
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.8);
+        doc.setTextColor(...TEXT_MUT);
+        doc.text('ARRIVAL', arrX, bodyY + 13);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(14);
+        doc.setTextColor(...NAVY);
+        doc.text(toSafeAscii(fl.arrTime || '--:--'), arrX, bodyY + 29);
+
+        doc.setFontSize(9.5);
+        doc.setTextColor(...SKY_BLUE);
+        doc.text(toSafeAscii(fl.toCode), arrX + 46, bodyY + 29);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(...TEXT_BODY);
+        doc.text(toSafeAscii(fl.arrDateLabel), arrX, bodyY + 42);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(...TEXT_MUT);
+        doc.text(arrAirportLines.slice(0, 2), arrX, bodyY + 53);
+        if (fl.arrTermLong) {
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(...NAVY);
+            doc.text(toSafeAscii(fl.arrTermLong), arrX, bodyY + 53 + Math.min(2, arrAirportLines.length) * 9.5);
+        }
+
+        curY += cardH + 10;
+    });
+
+    curY += 6;
+
+    // Baggage Allowance Table (Exact Checked + 7kg Hand Carry + Personal Item)
+    const bagSplitX = marginL + 148;
+    const bagValueW = marginR - bagSplitX - 18;
+    const wrappedCheckedPrimary = [];
+    bag.checkedPrimaryLines.forEach(line => {
+        wrappedCheckedPrimary.push(...doc.splitTextToSize(toSafeAscii(line), bagValueW));
+    });
+    const wrappedCheckedSub = doc.splitTextToSize(toSafeAscii(bag.checkedSub), bagValueW);
+    const wrappedCarryHead = doc.splitTextToSize(toSafeAscii(bag.carryHeadline), bagValueW);
+    const wrappedCarrySub = doc.splitTextToSize(toSafeAscii(bag.carrySub), bagValueW);
+    const wrappedPersHead = doc.splitTextToSize(toSafeAscii(bag.personalHeadline), bagValueW);
+    const wrappedPersSub = doc.splitTextToSize(toSafeAscii(bag.personalSub), bagValueW);
+
+    const checkedRowH = Math.max(38, 16 + wrappedCheckedPrimary.length * 11.5 + wrappedCheckedSub.length * 9.5);
+    const carryRowH = Math.max(36, 15 + wrappedCarryHead.length * 11 + wrappedCarrySub.length * 9.5);
+    const persRowH = Math.max(30, 13 + wrappedPersHead.length * 10.5 + wrappedPersSub.length * 9.5);
+    const totalBagH = checkedRowH + carryRowH + persRowH;
+
+    curY = ensureSpace(totalBagH + 26, curY);
+    curY = drawSectionHeader('BAGGAGE ALLOWANCE', curY);
+
+    // Row 1: Checked Baggage
+    doc.setFillColor(...BG_BAG);
+    doc.setDrawColor(...BORDER_BAG);
+    doc.setLineWidth(0.8);
+    doc.rect(marginL, curY, contentW, checkedRowH, 'FD');
+    doc.setFillColor(...BG_BAG_LBL);
+    doc.rect(marginL, curY, 148, checkedRowH, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...NAVY);
+    doc.text('Checked Baggage', marginL + 8, curY + 14);
+
+    doc.setFontSize(7);
+    doc.setTextColor(...(bag.hasChecked ? GREEN : RED_WARN));
+    doc.text(toSafeAscii(bag.checkedStatus), marginL + 8, curY + 26);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...(bag.hasChecked ? NAVY : RED_WARN));
+    doc.text(wrappedCheckedPrimary, bagSplitX + 10, curY + 14);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.3);
+    doc.setTextColor(...TEXT_MUT);
+    doc.text(wrappedCheckedSub, bagSplitX + 10, curY + 15 + wrappedCheckedPrimary.length * 11.5);
+
+    curY += checkedRowH;
+
+    // Row 2: Carry-on (Hand Carry)
+    doc.setFillColor(...BG_BAG);
+    doc.setDrawColor(...BORDER_BAG);
+    doc.rect(marginL, curY, contentW, carryRowH, 'FD');
+    doc.setFillColor(...BG_BAG_LBL);
+    doc.rect(marginL, curY, 148, carryRowH, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...NAVY);
+    doc.text('Carry-on (Hand Carry)', marginL + 8, curY + 14);
+
+    doc.setFontSize(7);
+    doc.setTextColor(...CABIN_BLUE);
+    doc.text(`CABIN  |  ${toSafeAscii(bag.carryWeightDisplay.toUpperCase())}`, marginL + 8, curY + 25);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(...NAVY);
+    doc.text(wrappedCarryHead, bagSplitX + 10, curY + 14);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.3);
+    doc.setTextColor(...TEXT_MUT);
+    doc.text(wrappedCarrySub, bagSplitX + 10, curY + 15 + wrappedCarryHead.length * 11);
+
+    curY += carryRowH;
+
+    // Row 3: Personal Item
+    doc.setFillColor(...BG_BAG);
+    doc.setDrawColor(...BORDER_BAG);
+    doc.rect(marginL, curY, contentW, persRowH, 'FD');
+    doc.setFillColor(...BG_BAG_LBL);
+    doc.rect(marginL, curY, 148, persRowH, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...NAVY);
+    doc.text('Personal Item', marginL + 8, curY + 17);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.3);
+    doc.setTextColor(...NAVY);
+    doc.text(wrappedPersHead, bagSplitX + 10, curY + 12);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.3);
+    doc.setTextColor(...TEXT_MUT);
+    doc.text(wrappedPersSub, bagSplitX + 10, curY + 13 + wrappedPersHead.length * 10.5);
+
+    curY += persRowH + 14;
+
+    // Important Travel Information Box
+    curY = ensureSpace(68, curY);
+    doc.setFillColor(...BG_CARD);
+    doc.setDrawColor(...BORDER);
+    doc.rect(marginL, curY, contentW, 52, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    doc.setTextColor(...NAVY);
+    doc.text('IMPORTANT TRAVEL INFORMATION', marginL + 10, curY + 13);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.1);
+    doc.setTextColor(...TEXT_MUT);
+    doc.text('- Please arrive at the departure airport at least 3 hours prior to departure for check-in, baggage drop, and security.', marginL + 10, curY + 24);
+    doc.text('- Passengers must present the valid passport / travel document used at booking during check-in and boarding.', marginL + 10, curY + 34);
+    doc.text('- Flight coupons must be used in sequence as shown on the itinerary; otherwise carriage may be refused.', marginL + 10, curY + 44);
+
+    curY += 66;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(123, 141, 164);
+    doc.text('China Southern Airlines Co., Ltd. (CZ - 784)  |  Guangzhou Baiyun International Airport  |  www.csair.com', marginL + contentW / 2, curY, { align: 'center' });
 
     return doc;
 }

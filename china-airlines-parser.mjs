@@ -127,6 +127,7 @@ export function generateTicketNumber(airline = 'China Airlines') {
     const serial = Math.floor(min + Math.random() * (max - min));
     let prefix = '297';
     if (/Air China/i.test(airline)) prefix = '999';
+    else if (/China Southern/i.test(airline)) prefix = '784';
     else if (/China Eastern/i.test(airline)) prefix = '781';
     else if (/Vietnam/i.test(airline)) prefix = '738';
     else if (/Cathay/i.test(airline)) prefix = '160';
@@ -281,6 +282,9 @@ export function detectAirlineFromText(text, flightNo = '') {
     if (/\bCA\s*\d/i.test(combined) || /AIR\s*CHINA/i.test(combined) || /\b999-\d{10}\b/.test(combined)) {
         return 'Air China';
     }
+    if (/\bCZ\s*\d/i.test(combined) || /CHINA\s*SOUTHERN/i.test(combined) || /\b784-\d{10}\b/.test(combined)) {
+        return 'China Southern';
+    }
     if (/\bMU\s*\d/i.test(combined) || /CHINA\s*EASTERN/i.test(combined)) {
         return 'China Eastern';
     }
@@ -326,6 +330,7 @@ export function detectAirlineFromText(text, flightNo = '') {
 export function getAirlineCarrierName(flightNo, defaultName = 'China Airlines') {
     const fn = (flightNo || '').toUpperCase();
     if (/^CA/i.test(fn)) return 'AIR CHINA';
+    if (/^CZ/i.test(fn)) return 'CHINA SOUTHERN AIRLINES';
     if (/^MU/i.test(fn)) return 'CHINA EASTERN AIRLINES';
     if (/^VN/i.test(fn)) return 'VIETNAM AIRLINES';
     if (/^CX/i.test(fn)) return 'CATHAY PACIFIC AIRWAYS';
