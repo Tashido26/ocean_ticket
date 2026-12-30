@@ -86,7 +86,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Ocean Travel">
-    <link rel="stylesheet" href="app-styles.min.css?v=5bc8f50f">
+    <link rel="stylesheet" href="app-styles.min.css?v=8b361b35">
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1862,6 +1862,12 @@
                                     <div class="form-group" style="margin:0; min-width:140px;">
                                         <input type="text" id="paid_date" placeholder="Paid Date" autocomplete="off">
                                     </div>
+                                    <div class="form-group" id="sell_subagent_fee_mode_wrap" style="margin:0; min-width:185px;">
+                                        <select id="sell_subagent_fee_mode" aria-label="Sub-Agent Fee Status" title="Sub-Agent Fee Paid or Unpaid">
+                                            <option value="settle">Sub-Agent Fee: Paid</option>
+                                            <option value="hold">Sub-Agent Fee: Unpaid</option>
+                                        </select>
+                                    </div>
                                 </div>
                                 <div class="summary-actions">
                                     <button type="button" class="btn btn-secondary" id="cancelSellBtn">
@@ -2956,16 +2962,16 @@
     "./invoice-selection.mjs": "./invoice-selection.mjs?v=abab0ccc",
     "./invoice.js": "./invoice.js?v=4dc4508a",
     "./main.js": "./main.js?v=fb688de1",
-    "./manage.js": "./manage.js?v=5044b7c5",
+    "./manage.js": "./manage.js?v=e0918f25",
     "./nrc-data.js": "./nrc-data.js?v=ad9f8d7e",
     "./passport-ocr.js": "./passport-ocr.js?v=a2735b46",
     "./passport-parser.mjs": "./passport-parser.mjs?v=318d5b2e",
     "./passport.js": "./passport.js?v=4d2797fc",
     "./reports.js": "./reports.js?v=a96e72e7",
-    "./search.js": "./search.js?v=630b528a",
+    "./search.js": "./search.js?v=42ee7d7a",
     "./settlement.js": "./settlement.js?v=4fbf24a9",
     "./state.js": "./state.js?v=7bc2f9f5",
-    "./tickets.js": "./tickets.js?v=c2b38ab0",
+    "./tickets.js": "./tickets.js?v=3b1b5d26",
     "./ui.js": "./ui.js?v=a85223c9",
     "./utils.js": "./utils.js?v=9b70d255",
     "./visa.js": "./visa.js?v=999294f1"

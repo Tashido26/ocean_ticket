@@ -1741,6 +1741,7 @@ function openPartialPaymentModal(docId) {
 
     // Calculate total debt for the scope
     const currentTotal = ticketsToPay.reduce((sum, t) => sum + (t.net_amount || 0) + (t.extra_fare || 0) + (t.sub_agent_fare || 0) + (t.date_change || 0), 0);
+    const totalSubAgentInScope = ticketsToPay.reduce((sum, t) => sum + (Number(t.sub_agent_fare) || 0), 0);
     
     const contextTitle = applyToAll ? `Total PNR Debt (${ticketsToPay.length} tickets)` : 'Single Ticket Debt';
 
@@ -1776,6 +1777,15 @@ function openPartialPaymentModal(docId) {
                     <label for="partial_paid_date">Paid Date</label>
                     <input type="text" id="partial_paid_date" placeholder="DD/MM/YYYY">
                 </div>
+                ${totalSubAgentInScope > 0 ? `
+                <div class="form-group" style="grid-column: 1 / -1;">
+                    <label for="partial_subagent_mode">Sub-Agent Fee (${totalSubAgentInScope.toLocaleString()} MMK)</label>
+                    <select id="partial_subagent_mode">
+                        <option value="settle">Paid / Deducted now (Sub-agent fee ပေးပြီး)</option>
+                        <option value="hold">Unpaid — Pay sub-agent later (Sub-agent fee မပေးရသေး)</option>
+                    </select>
+                </div>
+                ` : ''}
             </div>
 
             <div id="partial_summary" style="margin-top: 1rem; padding: 1rem; border: 1px dashed rgba(255,255,255,0.3); border-radius: 6px; display: none;">
@@ -1848,6 +1858,8 @@ async function handlePartialPayment(e, ticketsToPay, totalDebt) {
         document.getElementById('partial_payment_method_bank')?.value || ''
     );
     const payDate = formatDateForSheet(document.getElementById('partial_paid_date').value);
+    const partialSubAgentMode = document.getElementById('partial_subagent_mode')?.value || 'settle';
+    const settleSubAgentNow = partialSubAgentMode !== 'hold';
 
     try {
         showToast('Processing payment distribution...', 'info');
@@ -1862,13 +1874,19 @@ async function handlePartialPayment(e, ticketsToPay, totalDebt) {
             const ticketTotalAmt = (ticket.net_amount || 0) + (ticket.extra_fare || 0) + (ticket.sub_agent_fare || 0) + (ticket.date_change || 0);
             
             if (payAmount >= ticketTotalAmt) {
-                const subAgentFields = Number(ticket.sub_agent_fare) > 0 ? {
+                const subAgentFields = Number(ticket.sub_agent_fare) > 0 ? (settleSubAgentNow ? {
                     sub_agent_settled: true,
                     sub_agent_manually_unsettled: false,
                     sub_agent_settled_at: new Date().toISOString(),
                     sub_agent_settled_date: payDate,
                     sub_agent_settlement_method: payMethod || 'Deducted from Ticket Fare'
-                } : {};
+                } : {
+                    sub_agent_settled: false,
+                    sub_agent_manually_unsettled: true,
+                    sub_agent_settled_at: null,
+                    sub_agent_settled_date: '',
+                    sub_agent_settlement_method: ''
+                }) : {};
                 updates.push(updateTicket(ticket.id, {
                     paid: true,
                     payment_method: payMethod,
@@ -1890,7 +1908,7 @@ async function handlePartialPayment(e, ticketsToPay, totalDebt) {
                 const part1_Net = payAmount - part1_SubAgent;
                 const part2_Net = remainder - part2_SubAgent;
 
-                const subAgentUpdateFields = originalSubAgent > 0 ? {
+                const subAgentUpdateFields = originalSubAgent > 0 ? (settleSubAgentNow ? {
                     sub_agent_fare: part1_SubAgent,
                     sub_agent_settled: part1_SubAgent > 0,
                     sub_agent_manually_unsettled: false,
@@ -1898,6 +1916,13 @@ async function handlePartialPayment(e, ticketsToPay, totalDebt) {
                     sub_agent_settled_date: part1_SubAgent > 0 ? payDate : '',
                     sub_agent_settlement_method: part1_SubAgent > 0 ? (payMethod || 'Deducted from Ticket Fare') : ''
                 } : {
+                    sub_agent_fare: part1_SubAgent,
+                    sub_agent_settled: false,
+                    sub_agent_manually_unsettled: part1_SubAgent > 0,
+                    sub_agent_settled_at: null,
+                    sub_agent_settled_date: '',
+                    sub_agent_settlement_method: ''
+                }) : {
                     sub_agent_fare: 0
                 };
 

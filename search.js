@@ -21,9 +21,15 @@ const TYPES = ['all', 'clients', 'tickets', 'pnr', 'unpaid', 'upcoming'];
 const PAYMENT_OPTIONS = ['all', 'paid', 'unpaid', 'partial'];
 const SOCIAL_OPTIONS = ['all', 'viber', 'messenger', 'facebook', 'telegram'];
 const DATE_OPTIONS = ['all', 'today', '7d', '30d', 'month', 'custom'];
+const MONTH_NAMES_FULL = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+];
 
 const defaultFilters = () => ({
     dateRange: 'all',
+    filterMonth: 'all',
+    filterYear: 'all',
     startDate: '',
     endDate: '',
     airline: '',
@@ -264,6 +270,66 @@ function getDateRange(range) {
     else return { start: null, end: null };
 
     return { start, end };
+}
+
+function getAvailableFilterYears() {
+    const currentYear = new Date().getFullYear();
+    const years = new Set([currentYear]);
+    (state.allTickets || []).forEach(t => {
+        const d = parseSheetDate(t?.issued_date);
+        if (d && !Number.isNaN(d.getTime()) && d.getFullYear() >= 2020) {
+            years.add(d.getFullYear());
+        }
+    });
+    return [...years].sort((a, b) => b - a);
+}
+
+export function getMonthYearBounds(monthVal, yearVal) {
+    const hasYear = yearVal !== undefined && yearVal !== null && yearVal !== '' && yearVal !== 'all';
+    const hasMonth = monthVal !== undefined && monthVal !== null && monthVal !== '' && monthVal !== 'all';
+    if (!hasYear && !hasMonth) return { start: null, end: null };
+
+    const y = hasYear ? Number(yearVal) : new Date().getFullYear();
+    if (!Number.isFinite(y)) return { start: null, end: null };
+
+    if (hasMonth) {
+        const m = Number(monthVal);
+        if (!Number.isFinite(m) || m < 0 || m > 11) return { start: null, end: null };
+        const start = new Date(y, m, 1, 0, 0, 0, 0);
+        const end = new Date(y, m + 1, 0, 23, 59, 59, 999);
+        return { start, end };
+    }
+    const start = new Date(y, 0, 1, 0, 0, 0, 0);
+    const end = new Date(y, 11, 31, 23, 59, 59, 999);
+    return { start, end };
+}
+
+function getActiveDateBounds(f = searchState.filters) {
+    if (f.filterMonth !== 'all' || f.filterYear !== 'all') {
+        return getMonthYearBounds(f.filterMonth, f.filterYear);
+    }
+    if (f.dateRange === 'custom') {
+        const start = f.startDate ? parseSheetDate(f.startDate) : null;
+        const end = f.endDate ? parseSheetDate(f.endDate) : null;
+        if (start) start.setHours(0, 0, 0, 0);
+        if (end) end.setHours(23, 59, 59, 999);
+        return { start, end };
+    }
+    return getDateRange(f.dateRange);
+}
+
+function formatPeriodLabel(monthVal, yearVal, dateRange = 'all') {
+    const hasMonth = monthVal !== 'all' && monthVal !== '' && monthVal !== undefined;
+    const hasYear = yearVal !== 'all' && yearVal !== '' && yearVal !== undefined;
+    if (hasMonth && hasYear) return `${MONTH_NAMES_FULL[Number(monthVal)] || ''} ${yearVal}`.trim();
+    if (hasMonth) return `${MONTH_NAMES_FULL[Number(monthVal)] || ''} ${new Date().getFullYear()}`.trim();
+    if (hasYear) return `Year ${yearVal}`;
+    if (dateRange === 'today') return 'Today';
+    if (dateRange === '7d') return 'Last 7 Days';
+    if (dateRange === '30d') return 'Last 30 Days';
+    if (dateRange === 'month') return 'This Month';
+    if (dateRange === 'custom') return 'Custom Range';
+    return 'All Time';
 }
 
 function dateWithin(value, start, end) {
@@ -592,12 +658,20 @@ function getSortDate(result) {
 function applyFilters(results, options = {}) {
     const { ignoreActiveType = false } = options;
     const f = searchState.filters;
-    let { start, end } = getDateRange(f.dateRange);
-    if (f.dateRange === 'custom') {
-        start = f.startDate ? parseSheetDate(f.startDate) : null;
-        end = f.endDate ? parseSheetDate(f.endDate) : null;
-        if (start) start.setHours(0, 0, 0, 0);
-        if (end) end.setHours(23, 59, 59, 999);
+    const { start, end } = getActiveDateBounds(f);
+
+    let activeClientKeysInRange = null;
+    if (start || end) {
+        activeClientKeysInRange = new Set();
+        const acctNorm = f.accountName ? normalize(f.accountName) : '';
+        (state.allTickets || []).forEach(t => {
+            if (isCanceled(t) || isFeeEntry(t)) return;
+            if (acctNorm && !normalize(t.account_name).includes(acctNorm)) return;
+            if (dateWithin(t.issued_date, start, end)) {
+                const k = getTicketClientKey(t);
+                if (k) activeClientKeysInRange.add(k);
+            }
+        });
     }
 
     return results.filter(result => {
@@ -637,6 +711,7 @@ function applyFilters(results, options = {}) {
         if (f.ticketCount && result.kind === 'client' && Number(data.ticket_count || 0) < Number(f.ticketCount)) return false;
         if (f.upcomingWithin && !(result.kind === 'ticket' && isUpcoming(data, Number(f.upcomingWithin)))) return false;
         if (result.kind === 'ticket' && !dateWithin(data.issued_date, start, end)) return false;
+        if (result.kind === 'client' && activeClientKeysInRange && !activeClientKeysInRange.has(data.client_key)) return false;
 
         return true;
     });
@@ -675,9 +750,17 @@ function readSearchUrl() {
     searchState.selectedClientKey = params.get('client') || '';
     searchState.selectedTicketId = params.get('ticket') || '';
 
+    const now = new Date();
+    const hasAccountParam = Boolean(params.get('account'));
+    const hasExplicitPeriod = params.has('month') || params.has('year') || (params.get('date') && params.get('date') !== 'all');
+    const defaultAccountMonth = hasAccountParam && !hasExplicitPeriod ? String(now.getMonth()) : 'all';
+    const defaultAccountYear = hasAccountParam && !hasExplicitPeriod ? String(now.getFullYear()) : 'all';
+
     searchState.filters = {
         ...defaultFilters(),
         dateRange: params.get('date') || 'all',
+        filterMonth: params.has('month') ? params.get('month') : defaultAccountMonth,
+        filterYear: params.has('year') ? params.get('year') : defaultAccountYear,
         startDate: params.get('start') || '',
         endDate: params.get('end') || '',
         airline: params.get('airline') || '',
@@ -707,6 +790,10 @@ function updateSearchUrl(push = false) {
     if (searchState.selectedClientKey) params.set('client', searchState.selectedClientKey);
     if (searchState.selectedTicketId) params.set('ticket', searchState.selectedTicketId);
     if (f.dateRange !== 'all') params.set('date', f.dateRange);
+    if (f.filterMonth !== 'all' || f.filterYear !== 'all' || f.accountName) {
+        params.set('month', f.filterMonth);
+        params.set('year', f.filterYear);
+    }
     if (f.startDate) params.set('start', f.startDate);
     if (f.endDate) params.set('end', f.endDate);
     if (f.airline) params.set('airline', f.airline);
@@ -772,9 +859,15 @@ function navigateToSearch(query, push = true) {
 
 function navigateToAccount(accountName) {
     if (!accountName) return;
+    const now = new Date();
     searchState.query = '';
     searchState.activeType = 'clients';
-    searchState.filters = { ...defaultFilters(), accountName };
+    searchState.filters = {
+        ...defaultFilters(),
+        accountName,
+        filterMonth: String(now.getMonth()),
+        filterYear: String(now.getFullYear())
+    };
     searchState.selectedClientKey = '';
     searchState.selectedTicketId = '';
     captureReturnView();
@@ -880,7 +973,21 @@ function renderFilterBar() {
         .map(t => [`${t.departure || ''}|${t.destination || ''}`, `${routeShort(t)}`])
     ).entries()];
 
+    const years = getAvailableFilterYears();
+
     bar.innerHTML = `
+        <label>Month
+            <select data-filter="filterMonth">
+                <option value="all">All Months</option>
+                ${MONTH_NAMES_FULL.map((m, idx) => `<option value="${idx}">${m}</option>`).join('')}
+            </select>
+        </label>
+        <label>Year
+            <select data-filter="filterYear">
+                <option value="all">All Years</option>
+                ${years.map(y => `<option value="${y}">${y}</option>`).join('')}
+            </select>
+        </label>
         <label>Date Range
             <select data-filter="dateRange">
                 <option value="all">All dates</option>
@@ -924,8 +1031,32 @@ function renderFilterBar() {
     setFilterBarValues();
     bar.querySelectorAll('select').forEach(select => select.addEventListener('change', () => {
         const key = select.dataset.filter;
-        if (key === 'activeType') searchState.activeType = select.value;
-        else searchState.filters[key] = select.value;
+        if (key === 'activeType') {
+            searchState.activeType = select.value;
+        } else if (key === 'filterMonth') {
+            searchState.filters.filterMonth = select.value;
+            if (select.value !== 'all') {
+                if (searchState.filters.filterYear === 'all') {
+                    searchState.filters.filterYear = String(new Date().getFullYear());
+                }
+                searchState.filters.dateRange = 'all';
+            }
+        } else if (key === 'filterYear') {
+            searchState.filters.filterYear = select.value;
+            if (select.value !== 'all') {
+                searchState.filters.dateRange = 'all';
+            } else {
+                searchState.filters.filterMonth = 'all';
+            }
+        } else if (key === 'dateRange') {
+            searchState.filters.dateRange = select.value;
+            if (select.value !== 'all') {
+                searchState.filters.filterMonth = 'all';
+                searchState.filters.filterYear = 'all';
+            }
+        } else {
+            searchState.filters[key] = select.value;
+        }
         refreshSearchView();
     }));
     document.getElementById('searchMoreBtn')?.addEventListener('click', () => {
@@ -936,6 +1067,8 @@ function renderFilterBar() {
 
 function setFilterBarValues() {
     const set = (sel, val) => { const e = document.querySelector(sel); if (e) e.value = val; };
+    set('[data-filter="filterMonth"]', searchState.filters.filterMonth);
+    set('[data-filter="filterYear"]', searchState.filters.filterYear);
     set('[data-filter="dateRange"]', searchState.filters.dateRange);
     set('[data-filter="airline"]', searchState.filters.airline);
     set('[data-filter="route"]', searchState.filters.route);
@@ -1059,14 +1192,62 @@ function isSubAgentSettled(t) {
     return isTicketPaid(t);
 }
 
+function getFilteredAccountTickets(accountName, { month = searchState.filters.filterMonth, year = searchState.filters.filterYear, dateRange = searchState.filters.dateRange, useCustom = true } = {}) {
+    const norm = normalize(accountName);
+    const allAccountTickets = (state.allTickets || []).filter(t => normalize(t.account_name) === norm && !isCanceled(t));
+    const bounds = (month !== 'all' || year !== 'all')
+        ? getMonthYearBounds(month, year)
+        : (useCustom ? getActiveDateBounds({ ...searchState.filters, filterMonth: 'all', filterYear: 'all', dateRange }) : getDateRange(dateRange));
+    const filteredTickets = allAccountTickets.filter(t => dateWithin(t.issued_date, bounds.start, bounds.end));
+    return { allAccountTickets, filteredTickets };
+}
+
+export function buildSubAgentStatementText({ accountName = '', periodLabel = 'All Time', tickets = [], statusFilter = 'all' } = {}) {
+    const safeTickets = Array.isArray(tickets) ? tickets : [];
+    const totalFare = safeTickets.reduce((s, t) => s + (Number(t.sub_agent_fare) || 0), 0);
+    const settledFare = safeTickets.filter(t => isSubAgentSettled(t)).reduce((s, t) => s + (Number(t.sub_agent_fare) || 0), 0);
+    const unsettledFare = totalFare - settledFare;
+    const filterNote = statusFilter === 'unsettled' ? ' (Unsettled Only)' : (statusFilter === 'settled' ? ' (Settled Only)' : '');
+
+    const lines = [
+        `📋 SUB-AGENT FEE STATEMENT${filterNote}`,
+        `👤 Account: ${accountName}`,
+        `📅 Period: ${periodLabel}`,
+        ''
+    ];
+
+    if (!safeTickets.length) {
+        lines.push('No sub-agent fee records for this period.');
+    } else {
+        safeTickets.forEach((t, idx) => {
+            const pax = String(t.name || '—').replace(/\([^)]+\)\s*$/i, '').trim();
+            const pnr = t.booking_reference || '—';
+            const route = routeShort(t);
+            const dt = fmtDateOrDash(t.issued_date);
+            const fare = (Number(t.sub_agent_fare) || 0).toLocaleString();
+            const st = isSubAgentSettled(t) ? 'Settled' : 'Unsettled';
+            lines.push(`${idx + 1}. ${pax} · ${pnr} · ${route} (${dt}) — ${fare} MMK [${st}]`);
+        });
+    }
+
+    lines.push('');
+    lines.push('━━━━━━━━━━━━━━━━━━━━');
+    lines.push(`Total (${safeTickets.length} ticket${safeTickets.length === 1 ? '' : 's'}): ${totalFare.toLocaleString()} MMK`);
+    if (statusFilter === 'all') {
+        lines.push(`• Already Settled: ${settledFare.toLocaleString()} MMK`);
+        lines.push(`• Left to Pay: ${unsettledFare.toLocaleString()} MMK`);
+    }
+    return lines.join('\n');
+}
+
 function renderSubAgentCard(accountName) {
     if (!accountName) return '';
-    const norm = normalize(accountName);
-    const accountTickets = state.allTickets.filter(t => normalize(t.account_name) === norm && !isCanceled(t));
-    if (!accountTickets.length) return '';
+    const { allAccountTickets, filteredTickets } = getFilteredAccountTickets(accountName);
+    if (!allAccountTickets.length) return '';
 
-    const subAgentTickets = accountTickets.filter(t => Number(t.sub_agent_fare || 0) > 0);
-    const totalSubAgent = accountTickets.reduce((sum, t) => sum + (Number(t.sub_agent_fare) || 0), 0);
+    const periodLabel = formatPeriodLabel(searchState.filters.filterMonth, searchState.filters.filterYear, searchState.filters.dateRange);
+    const subAgentTickets = filteredTickets.filter(t => Number(t.sub_agent_fare || 0) > 0);
+    const totalSubAgent = subAgentTickets.reduce((sum, t) => sum + (Number(t.sub_agent_fare) || 0), 0);
     const unsettledTickets = subAgentTickets.filter(t => !isSubAgentSettled(t));
     const unsettledSubAgent = unsettledTickets.reduce((sum, t) => sum + (Number(t.sub_agent_fare) || 0), 0);
     const settledTickets = subAgentTickets.filter(t => isSubAgentSettled(t));
@@ -1081,17 +1262,21 @@ function renderSubAgentCard(accountName) {
                         <div class="sub-agent-title-row">
                             <h3 class="sub-agent-name">${escapeHtml(accountName)}</h3>
                             <span class="sub-agent-tag">Sub-Agent Account</span>
+                            <span class="sub-agent-period-badge"><i class="fa-regular fa-calendar"></i> ${escapeHtml(periodLabel)}</span>
                         </div>
-                        <p class="sub-agent-desc">${accountTickets.length} total tickets under this account · ${subAgentTickets.length} with sub-agent fare</p>
+                        <p class="sub-agent-desc">${filteredTickets.length} ticket(s) in ${escapeHtml(periodLabel)} · ${subAgentTickets.length} with sub-agent fare (${allAccountTickets.length} all-time)</p>
                     </div>
                 </div>
                 <div class="sub-agent-actions">
+                    <button type="button" class="btn btn-secondary btn-view-subagent-breakdown" data-account-name="${escapeHtml(accountName)}">
+                        <i class="fa-solid fa-list-check"></i> View Breakdown
+                    </button>
                     ${unsettledSubAgent > 0 ? `
                         <button type="button" class="btn btn-primary btn-settle-subagent-all" data-account-name="${escapeHtml(accountName)}">
                             <i class="fa-solid fa-money-bill-transfer"></i> Settle All (${unsettledSubAgent.toLocaleString()} MMK)
                         </button>
                     ` : (subAgentTickets.length > 0 ? `
-                        <span class="tag-all-settled"><i class="fa-solid fa-circle-check"></i> All Sub-Agent Fares Settled</span>
+                        <span class="tag-all-settled"><i class="fa-solid fa-circle-check"></i> All Settled (${escapeHtml(periodLabel)})</span>
                     ` : '')}
                 </div>
             </div>
@@ -1099,7 +1284,7 @@ function renderSubAgentCard(accountName) {
                 <div class="sub-agent-kpi">
                     <span class="kpi-label">Total Sub-Agent Fare</span>
                     <span class="kpi-value">${totalSubAgent.toLocaleString()} <small>MMK</small></span>
-                    <span class="kpi-sub">${subAgentTickets.length} ticket record(s)</span>
+                    <span class="kpi-sub">${subAgentTickets.length} ticket record(s) · ${escapeHtml(periodLabel)}</span>
                 </div>
                 <div class="sub-agent-kpi kpi-unsettled">
                     <span class="kpi-label">Left to Pay (Unsettled)</span>
@@ -1116,13 +1301,274 @@ function renderSubAgentCard(accountName) {
     `;
 }
 
-export function openSettleSubAgentModal(accountName, singleTicketId = null) {
+export function openSubAgentStatementModal(accountName, initialMonth = searchState.filters.filterMonth, initialYear = searchState.filters.filterYear) {
     if (!accountName) return;
-    const norm = normalize(accountName);
-    const accountTickets = state.allTickets.filter(t => normalize(t.account_name) === norm && !isCanceled(t));
-    const targetTickets = singleTicketId 
-        ? accountTickets.filter(t => t.id === singleTicketId)
-        : accountTickets.filter(t => Number(t.sub_agent_fare) > 0 && !isSubAgentSettled(t));
+    let selMonth = initialMonth ?? 'all';
+    let selYear = initialYear ?? 'all';
+    let selStatus = 'all';
+    const years = getAvailableFilterYears();
+
+    const renderModalBody = () => {
+        const { filteredTickets } = getFilteredAccountTickets(accountName, { month: selMonth, year: selYear, dateRange: 'all', useCustom: false });
+        const periodLabel = formatPeriodLabel(selMonth, selYear, 'all');
+        const allSubTickets = filteredTickets
+            .filter(t => Number(t.sub_agent_fare || 0) > 0)
+            .sort((a, b) => (parseSheetDate(b.issued_date)?.getTime() || 0) - (parseSheetDate(a.issued_date)?.getTime() || 0));
+
+        const visibleTickets = allSubTickets.filter(t => {
+            if (selStatus === 'unsettled') return !isSubAgentSettled(t);
+            if (selStatus === 'settled') return isSubAgentSettled(t);
+            return true;
+        });
+
+        const totalFare = allSubTickets.reduce((s, t) => s + (Number(t.sub_agent_fare) || 0), 0);
+        const settledList = allSubTickets.filter(t => isSubAgentSettled(t));
+        const unsettledList = allSubTickets.filter(t => !isSubAgentSettled(t));
+        const settledFare = settledList.reduce((s, t) => s + (Number(t.sub_agent_fare) || 0), 0);
+        const unsettledFare = unsettledList.reduce((s, t) => s + (Number(t.sub_agent_fare) || 0), 0);
+
+        const content = `
+            <div class="subagent-statement-modal">
+                <div class="modal-subagent-header" style="margin-bottom:0.85rem;">
+                    <div class="modal-subagent-icon"><i class="fa-solid fa-file-invoice-dollar"></i></div>
+                    <div>
+                        <h3 style="margin:0; font-size:1.2rem;">Sub-Agent Fee Statement &amp; Breakdown</h3>
+                        <p style="margin:3px 0 0; font-size:0.84rem; color:var(--text-secondary);">Account: <strong>${escapeHtml(accountName)}</strong> · Period: <strong>${escapeHtml(periodLabel)}</strong></p>
+                    </div>
+                </div>
+
+                <div class="subagent-statement-filters">
+                    <label>Month
+                        <select id="stmtMonthSelect">
+                            <option value="all" ${selMonth === 'all' ? 'selected' : ''}>All Months</option>
+                            ${MONTH_NAMES_FULL.map((m, idx) => `<option value="${idx}" ${String(selMonth) === String(idx) ? 'selected' : ''}>${m}</option>`).join('')}
+                        </select>
+                    </label>
+                    <label>Year
+                        <select id="stmtYearSelect">
+                            <option value="all" ${selYear === 'all' ? 'selected' : ''}>All Years</option>
+                            ${years.map(y => `<option value="${y}" ${String(selYear) === String(y) ? 'selected' : ''}>${y}</option>`).join('')}
+                        </select>
+                    </label>
+                    <label>Status
+                        <select id="stmtStatusSelect">
+                            <option value="all" ${selStatus === 'all' ? 'selected' : ''}>All (${allSubTickets.length})</option>
+                            <option value="unsettled" ${selStatus === 'unsettled' ? 'selected' : ''}>Unsettled (${unsettledList.length})</option>
+                            <option value="settled" ${selStatus === 'settled' ? 'selected' : ''}>Settled (${settledList.length})</option>
+                        </select>
+                    </label>
+                </div>
+
+                <div class="subagent-statement-kpis">
+                    <div class="stmt-kpi">
+                        <span>Total (${allSubTickets.length})</span>
+                        <strong>${totalFare.toLocaleString()} MMK</strong>
+                    </div>
+                    <div class="stmt-kpi is-unsettled">
+                        <span>Left to Pay (${unsettledList.length})</span>
+                        <strong class="text-danger">${unsettledFare.toLocaleString()} MMK</strong>
+                    </div>
+                    <div class="stmt-kpi is-settled">
+                        <span>Settled (${settledList.length})</span>
+                        <strong class="text-success">${settledFare.toLocaleString()} MMK</strong>
+                    </div>
+                </div>
+
+                <div class="subagent-statement-table-wrap">
+                    ${visibleTickets.length ? `
+                        <table class="subagent-statement-table">
+                            <thead>
+                                <tr>
+                                    <th style="width:32px; text-align:center;"><input type="checkbox" id="stmtSelectAll" title="Select all"></th>
+                                    <th>Date</th>
+                                    <th>Passenger</th>
+                                    <th>PNR</th>
+                                    <th>Route</th>
+                                    <th style="text-align:right;">Fee</th>
+                                    <th>Status</th>
+                                    <th style="text-align:right;">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${visibleTickets.map(t => {
+                                    const settled = isSubAgentSettled(t);
+                                    const paxName = String(t.name || '—').replace(/\([^)]+\)\s*$/i, '').trim();
+                                    const settleDate = t.sub_agent_settled_date || t.paid_date || '';
+                                    return `
+                                        <tr>
+                                            <td style="text-align:center;">
+                                                <input type="checkbox" class="stmt-row-cb" data-ticket-id="${escapeHtml(t.id)}" data-settled="${settled ? '1' : '0'}">
+                                            </td>
+                                            <td style="white-space:nowrap;">${escapeHtml(fmtDateOrDash(t.issued_date))}</td>
+                                            <td><strong>${escapeHtml(paxName)}</strong></td>
+                                            <td style="white-space:nowrap;"><code>${escapeHtml(t.booking_reference || '—')}</code></td>
+                                            <td>${escapeHtml(routeShort(t))}</td>
+                                            <td style="text-align:right; white-space:nowrap; font-weight:700;">${(Number(t.sub_agent_fare) || 0).toLocaleString()}</td>
+                                            <td style="white-space:nowrap;">
+                                                ${settled
+                                                    ? `<span class="stmt-badge is-settled" title="${escapeHtml(settleDate ? `Settled: ${settleDate}` : 'Settled')}"><i class="fa-solid fa-circle-check"></i> Settled</span>`
+                                                    : `<span class="stmt-badge is-unsettled"><i class="fa-solid fa-clock"></i> Unsettled</span>`}
+                                            </td>
+                                            <td style="text-align:right; white-space:nowrap;">
+                                                ${settled
+                                                    ? `<button type="button" class="stmt-mini-btn btn-stmt-unsettle-one" data-ticket-id="${escapeHtml(t.id)}" title="Mark as Unsettled"><i class="fa-solid fa-rotate-left"></i> Unsettle</button>`
+                                                    : `<button type="button" class="stmt-mini-btn primary btn-stmt-settle-one" data-ticket-id="${escapeHtml(t.id)}" title="Settle"><i class="fa-solid fa-check"></i> Settle</button>`}
+                                            </td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    ` : `
+                        <div class="stmt-empty">
+                            <i class="fa-regular fa-folder-open"></i>
+                            <p>No sub-agent fee tickets found for <strong>${escapeHtml(periodLabel)}</strong>.</p>
+                        </div>
+                    `}
+                </div>
+
+                <div class="subagent-statement-footer">
+                    <div class="stmt-footer-left">
+                        <button type="button" class="btn btn-secondary" id="stmtCopyBtn">
+                            <i class="fa-regular fa-copy"></i> Copy Statement
+                        </button>
+                    </div>
+                    <div class="stmt-footer-right">
+                        <button type="button" class="btn btn-warning-outline" id="stmtBulkUnsettleBtn" disabled>
+                            <i class="fa-solid fa-rotate-left"></i> Mark as Unsettled (<span id="stmtSelSettledCount">0</span>)
+                        </button>
+                        <button type="button" class="btn btn-primary" id="stmtBulkSettleBtn" disabled>
+                            <i class="fa-solid fa-money-bill-transfer"></i> Settle Selected (<span id="stmtSelUnsettledCount">0</span>)
+                        </button>
+                        <button type="button" class="btn btn-secondary" id="stmtCloseBtn">Close</button>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        openModal(content);
+
+        document.getElementById('stmtMonthSelect')?.addEventListener('change', (e) => {
+            selMonth = e.target.value;
+            if (selMonth !== 'all' && selYear === 'all') selYear = String(new Date().getFullYear());
+            renderModalBody();
+        });
+        document.getElementById('stmtYearSelect')?.addEventListener('change', (e) => {
+            selYear = e.target.value;
+            if (selYear === 'all') selMonth = 'all';
+            renderModalBody();
+        });
+        document.getElementById('stmtStatusSelect')?.addEventListener('change', (e) => {
+            selStatus = e.target.value;
+            renderModalBody();
+        });
+        document.getElementById('stmtCloseBtn')?.addEventListener('click', closeModal);
+
+        const rowCbs = [...document.querySelectorAll('.stmt-row-cb')];
+        const selectAllCb = document.getElementById('stmtSelectAll');
+        const bulkUnsettleBtn = document.getElementById('stmtBulkUnsettleBtn');
+        const bulkSettleBtn = document.getElementById('stmtBulkSettleBtn');
+
+        const syncSelectionCounts = () => {
+            const checked = rowCbs.filter(cb => cb.checked);
+            const settledSelected = checked.filter(cb => cb.dataset.settled === '1');
+            const unsettledSelected = checked.filter(cb => cb.dataset.settled === '0');
+            const sCnt = document.getElementById('stmtSelSettledCount');
+            const uCnt = document.getElementById('stmtSelUnsettledCount');
+            if (sCnt) sCnt.textContent = String(settledSelected.length);
+            if (uCnt) uCnt.textContent = String(unsettledSelected.length);
+            if (bulkUnsettleBtn) bulkUnsettleBtn.disabled = settledSelected.length === 0;
+            if (bulkSettleBtn) bulkSettleBtn.disabled = unsettledSelected.length === 0;
+            if (selectAllCb) selectAllCb.checked = rowCbs.length > 0 && checked.length === rowCbs.length;
+        };
+
+        selectAllCb?.addEventListener('change', () => {
+            rowCbs.forEach(cb => { cb.checked = selectAllCb.checked; });
+            syncSelectionCounts();
+        });
+        rowCbs.forEach(cb => cb.addEventListener('change', syncSelectionCounts));
+
+        document.getElementById('stmtCopyBtn')?.addEventListener('click', async () => {
+            const text = buildSubAgentStatementText({
+                accountName,
+                periodLabel,
+                tickets: visibleTickets,
+                statusFilter: selStatus
+            });
+            try {
+                await navigator.clipboard.writeText(text);
+                showToast(`Statement copied for ${periodLabel}!`, 'success');
+            } catch {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                ta.remove();
+                showToast(`Statement copied for ${periodLabel}!`, 'success');
+            }
+        });
+
+        bulkUnsettleBtn?.addEventListener('click', async () => {
+            const ids = rowCbs.filter(cb => cb.checked && cb.dataset.settled === '1').map(cb => cb.dataset.ticketId);
+            if (!ids.length) return;
+            if (!confirm(`Mark ${ids.length} ticket(s) as UNSETTLED so they move back to Left to Pay?`)) return;
+            const updates = ids.map(id => ({
+                id,
+                data: {
+                    sub_agent_settled: false,
+                    sub_agent_manually_unsettled: true,
+                    sub_agent_settled_at: null,
+                    sub_agent_settled_date: '',
+                    sub_agent_settlement_method: '',
+                    sub_agent_settlement_note: ''
+                }
+            }));
+            try {
+                await batchUpdateTickets(updates);
+                showToast(`${ids.length} sub-agent fare(s) marked as unsettled.`, 'success');
+                refreshSearchView(false);
+                renderModalBody();
+            } catch (err) {
+                console.error('Bulk unsettle error:', err);
+                showToast('Failed to update tickets. Please try again.', 'error');
+            }
+        });
+
+        bulkSettleBtn?.addEventListener('click', () => {
+            const ids = rowCbs.filter(cb => cb.checked && cb.dataset.settled === '0').map(cb => cb.dataset.ticketId);
+            if (!ids.length) return;
+            openSettleSubAgentModal(accountName, null, ids);
+        });
+
+        document.querySelectorAll('.btn-stmt-unsettle-one').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const id = btn.dataset.ticketId;
+                if (!id) return;
+                await unsettleSubAgentTicket(id, { skipConfirm: true });
+                renderModalBody();
+            });
+        });
+
+        document.querySelectorAll('.btn-stmt-settle-one').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.dataset.ticketId;
+                if (id) openSettleSubAgentModal(accountName, id);
+            });
+        });
+    };
+
+    renderModalBody();
+}
+
+export function openSettleSubAgentModal(accountName, singleTicketId = null, preselectedIds = null) {
+    if (!accountName) return;
+    const { allAccountTickets, filteredTickets } = getFilteredAccountTickets(accountName);
+    const targetTickets = singleTicketId
+        ? allAccountTickets.filter(t => t.id === singleTicketId)
+        : (Array.isArray(preselectedIds) && preselectedIds.length > 0
+            ? allAccountTickets.filter(t => preselectedIds.includes(t.id) && Number(t.sub_agent_fare) > 0 && !isSubAgentSettled(t))
+            : filteredTickets.filter(t => Number(t.sub_agent_fare) > 0 && !isSubAgentSettled(t)));
 
     if (!targetTickets.length) {
         showToast('No unsettled sub-agent fares found for this account.', 'info');
@@ -1268,9 +1714,9 @@ export function openSettleSubAgentModal(accountName, singleTicketId = null) {
     });
 }
 
-async function unsettleSubAgentTicket(ticketId) {
+async function unsettleSubAgentTicket(ticketId, { skipConfirm = false } = {}) {
     if (!ticketId) return;
-    if (!confirm('Are you sure you want to mark this sub-agent fare as UNSETTLED?')) return;
+    if (!skipConfirm && !confirm('Are you sure you want to mark this sub-agent fare as UNSETTLED?')) return;
 
     try {
         await updateTicket(ticketId, {
@@ -1293,31 +1739,26 @@ function renderResults(results) {
     const container = document.getElementById('searchResultsContainer');
     if (!container) return;
 
-    // Removed empty state when no query is present. It now defaults to showing recent records.
+    const targetAccount = searchState.filters.accountName || 
+        (searchState.query && state.allTickets.some(t => normalize(t.account_name) === normalize(searchState.query)) ? searchState.query : '');
+    const subAgentCardHtml = targetAccount ? renderSubAgentCard(targetAccount) : '';
 
     if (results.all.length === 0) {
+        const periodLabel = formatPeriodLabel(searchState.filters.filterMonth, searchState.filters.filterYear, searchState.filters.dateRange);
         container.innerHTML = `
+            ${subAgentCardHtml}
             <div class="search-empty-state search-empty-shell">
                 <i class="fa-solid fa-circle-question"></i>
-                <h3>No results found for “${escapeHtml(searchState.query)}”</h3>
-                <p>Try a more exact phone number, PNR, booking reference, or clear filters.</p>
-                <ul class="search-suggestions">
-                    <li><i class="fa-solid fa-check"></i> Check spelling</li>
-                    <li><i class="fa-solid fa-check"></i> Try phone number</li>
-                    <li><i class="fa-solid fa-check"></i> Try PNR or booking reference</li>
-                    <li><i class="fa-solid fa-check"></i> Clear filters</li>
-                </ul>
+                <h3>No results found${searchState.query ? ` for “${escapeHtml(searchState.query)}”` : (periodLabel !== 'All Time' ? ` in ${escapeHtml(periodLabel)}` : '')}</h3>
+                <p>Try selecting another Month/Year, switching to All Months, or clearing filters.</p>
                 <button class="btn btn-primary" id="searchClearAllBtn"><i class="fa-solid fa-rotate-left"></i> Clear filters</button>
             </div>
         `;
         document.getElementById('searchClearAllBtn')?.addEventListener('click', clearFiltersOnly);
+        wireSubAgentCardButtons(container, targetAccount);
         return;
     }
 
-    const targetAccount = searchState.filters.accountName || 
-        (searchState.query && state.allTickets.some(t => normalize(t.account_name) === normalize(searchState.query)) ? searchState.query : '');
-
-    const subAgentCardHtml = targetAccount ? renderSubAgentCard(targetAccount) : '';
     const hasSubAgent = Boolean(targetAccount) || results.all.some(r => r.kind === 'ticket' && Number(r.data?.sub_agent_fare || 0) > 0);
 
     const rows = [
@@ -1488,9 +1929,17 @@ function wireResultActions(container, targetAccount = '') {
         });
     });
 
+    wireSubAgentCardButtons(container, targetAccount);
+}
+
+function wireSubAgentCardButtons(container, targetAccount = '') {
     container.querySelector('.btn-settle-subagent-all')?.addEventListener('click', (e) => {
         const acc = e.currentTarget.dataset.accountName || targetAccount;
         if (acc) openSettleSubAgentModal(acc);
+    });
+    container.querySelector('.btn-view-subagent-breakdown')?.addEventListener('click', (e) => {
+        const acc = e.currentTarget.dataset.accountName || targetAccount;
+        if (acc) openSubAgentStatementModal(acc);
     });
 }
 
